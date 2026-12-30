@@ -6,69 +6,59 @@ import org.kde.kirigami as Kirigami
 Controls.Dialog {
     id: loginDialog
 
+    required property var appState
+
     title: "Log in"
     modal: true
+    parent: Controls.Overlay.overlay
+    anchors.centerIn: parent
     standardButtons: Controls.Dialog.Close
-    width: Math.min(root.width * 0.70, Kirigami.Units.gridUnit * 26)
+    width: Math.min(parent.width * 0.9, Kirigami.Units.gridUnit * 26)
 
-    onOpened: {
-        appState.start_login(rememberDevice.checked)
-        sessionController.start()
-    }
+    onOpened: appState.status_message = ""
+    onClosed: appState.cancel_login()
 
     contentItem: ColumnLayout {
         spacing: Kirigami.Units.largeSpacing
 
         Controls.Label {
-            text: appState.status_message
+            text: loginDialog.appState.status_message.length > 0
+                ? loginDialog.appState.status_message
+                : "Sign in with the Google account your phone uses for Google Messages. "
+                    + "Your phone then shows a few emoji to confirm it is you."
+            textFormat: Text.PlainText
             wrapMode: Text.WordWrap
             Layout.fillWidth: true
         }
 
-        Rectangle {
-            color: Kirigami.Theme.alternateBackgroundColor
-            radius: Kirigami.Units.smallSpacing
+        Controls.Label {
+            text: loginDialog.appState.pairing_emoji
+            textFormat: Text.PlainText
+            font.pixelSize: Kirigami.Units.gridUnit * 6
+            visible: text.length > 0
             Layout.alignment: Qt.AlignHCenter
-            Layout.preferredWidth: Kirigami.Units.gridUnit * 10
-            Layout.preferredHeight: Kirigami.Units.gridUnit * 10
+        }
 
-            Image {
-                anchors.fill: parent
-                anchors.margins: Kirigami.Units.smallSpacing
-                fillMode: Image.PreserveAspectFit
-                source: appState.qr_svg_data_url
-                visible: appState.qr_svg_data_url.length > 0
-            }
-
-            Controls.Label {
-                anchors.centerIn: parent
-                text: "Waiting for QR…"
-                color: Kirigami.Theme.disabledTextColor
-                visible: appState.qr_svg_data_url.length === 0
-            }
+        Controls.BusyIndicator {
+            visible: loginDialog.appState.login_in_progress
+                && loginDialog.appState.pairing_emoji.length === 0
+            Layout.alignment: Qt.AlignHCenter
         }
 
         Controls.CheckBox {
             id: rememberDevice
             text: "Remember this computer"
             checked: true
+            visible: !loginDialog.appState.login_in_progress
             Layout.alignment: Qt.AlignHCenter
-            onClicked: {
-                appState.cancel_login()
-                appState.start_login(checked)
-            }
         }
-    }
 
-    onClosed: {
-        if (!appState.logged_in) {
-            appState.cancel_login()
-            appState.status_message = "Not logged in"
-        } else {
-            if (!sessionController.running) {
-                sessionController.start()
-            }
-            conversationList.load()
+        Controls.Button {
+            text: "Sign in with Google"
+            icon.name: "system-log-in"
+            visible: !loginDialog.appState.login_in_progress
+            Layout.alignment: Qt.AlignHCenter
+            onClicked: loginDialog.appState.start_login(rememberDevice.checked)
         }
     }
 }

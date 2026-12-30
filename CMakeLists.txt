@@ -13,12 +13,15 @@ find_package(KF6 REQUIRED COMPONENTS QQC2DesktopStyle)
 
 add_custom_target(kourier
     ALL
-    COMMAND cargo build --target-dir ${CMAKE_CURRENT_BINARY_DIR}
-    BYPRODUCTS ${CMAKE_BINARY_DIR}/debug
+    COMMAND cargo build --release --locked --target-dir ${CMAKE_CURRENT_BINARY_DIR}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    BYPRODUCTS ${CMAKE_BINARY_DIR}/release
 )
 
 install(
-    PROGRAMS ${CMAKE_CURRENT_BINARY_DIR}/debug/kourier
+    PROGRAMS
+        ${CMAKE_CURRENT_BINARY_DIR}/release/kourier
+        ${CMAKE_CURRENT_BINARY_DIR}/release/kourier-signin
     DESTINATION ${KDE_INSTALL_BINDIR}
 )
 

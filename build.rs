@@ -8,6 +8,7 @@ fn main() {
         "src/qml/MessageDelegate.qml",
         "src/qml/MediaViewerDialog.qml",
         "src/qml/LoginDialog.qml",
+        "src/qml/text.js",
     ]))
     .files(["src/lib.rs"])
     .qrc("src/qml/resources.qrc")

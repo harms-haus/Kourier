@@ -1,0 +1,133 @@
+import QtQuick
+import QtTest
+
+// Runs the real window on the stand-in models in `stubs`.
+TestCase {
+    id: test
+    name: "Main"
+
+    property var win
+    property var field
+
+    Window {
+        id: other
+        visible: true
+    }
+
+    function init() {
+        const component = Qt.createComponent("../../src/qml/Main.qml")
+        compare(component.errorString(), "")
+        win = component.createObject(null)
+        verify(win)
+        win.appState.logged_in = true
+        win.visible = true
+        win.openConversation("a", "Ann")
+        field = find(win.pageStack, item => item.placeholderText === "Type a message…")
+        verify(field)
+    }
+
+    function cleanup() {
+        win.actuallyQuit = true
+        win.destroy()
+    }
+
+    function find(item, matches) {
+        if (matches(item)) {
+            return item
+        }
+        for (const child of item.children) {
+            const found = find(child, matches)
+            if (found) {
+                return found
+            }
+        }
+        return null
+    }
+
+    function type(text) {
+        field.insert(field.length, text)
+    }
+
+    function test_a_draft_stays_with_its_conversation() {
+        type("for Ann")
+        win.openConversation("b", "Bob")
+        compare(field.text, "")
+        type("for Bob")
+        win.openConversation("a", "Ann")
+        compare(field.text, "for Ann")
+        win.doSendMessage()
+        compare(win.messageListModel.sent, ["for Ann"])
+        win.openConversation("b", "Bob")
+        compare(field.text, "for Bob")
+        win.openConversation("a", "Ann")
+        compare(field.text, "")
+    }
+
+    function test_bringing_back_a_draft_sends_no_typing_notice() {
+        type("for Ann")
+        compare(win.messageListModel.typed, 1)
+        win.openConversation("b", "Bob")
+        win.openConversation("a", "Ann")
+        compare(win.messageListModel.typed, 1)
+    }
+
+    function test_logging_out_forgets_drafts() {
+        type("secret")
+        win.openConversation("b", "Bob")
+        win.appState.logged_in = false
+        compare(Object.keys(win.drafts).length, 0)
+        compare(win.outgoingText, "")
+    }
+
+    function test_opening_the_same_conversation_again_keeps_the_text() {
+        type("half a thought")
+        win.openConversation("a", "Ann")
+        compare(field.text, "half a thought")
+    }
+
+    function test_messages_are_read_only_while_the_window_is_active() {
+        win.requestActivate()
+        tryVerify(() => win.active)
+        const before = win.messageListModel.markedRead
+        win.messageListModel.message_arrived()
+        compare(win.messageListModel.markedRead, before + 1)
+        // Back to the list in a narrow window
+        win.width = win.minimumWidth
+        tryVerify(() => !win.pageStack.wideMode)
+        win.pageStack.currentIndex = 0
+        win.messageListModel.message_arrived()
+        compare(win.messageListModel.markedRead, before + 1)
+        win.pageStack.currentIndex = 1
+        compare(win.messageListModel.markedRead, before + 2)
+        other.requestActivate()
+        tryVerify(() => !win.active)
+        win.messageListModel.message_arrived()
+        compare(win.messageListModel.markedRead, before + 2)
+    }
+
+    function test_another_conversation_starts_at_the_bottom() {
+        win.userAtBottom = false
+        win.openConversation("b", "Bob")
+        verify(win.userAtBottom)
+    }
+
+    function test_a_file_that_cannot_be_sent_keeps_the_caption() {
+        win.stagedAttachments.append({ fileUrl: "file:///1", thumbUrl: "" })
+        win.stagedAttachments.append({ fileUrl: "file:///2", thumbUrl: "" })
+        type("look")
+        win.messageListModel.acceptFiles = false
+        win.doSendMessage()
+        compare(field.text, "look")
+        compare(win.stagedAttachments.count, 2)
+        win.messageListModel.acceptFiles = true
+        win.doSendMessage()
+        compare(win.messageListModel.sent, ["file:///1|", "file:///2|look"])
+        compare(field.text, "")
+    }
+
+    function test_logging_out_forgets_the_search() {
+        win.pendingConversationFilter = "ann"
+        win.appState.logged_in = false
+        compare(win.pendingConversationFilter, "")
+    }
+}

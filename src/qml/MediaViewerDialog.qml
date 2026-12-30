@@ -222,10 +222,7 @@ Controls.Dialog {
                 Controls.ToolTip.visible: hovered
                 Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
                 onClicked: {
-                    const path = root.messageListModel.save_media(
-                        mediaViewerDialog.sourceUrl,
-                        mediaViewerDialog.mimeType
-                    )
+                    const path = root.messageListModel.save_media(mediaViewerDialog.sourceUrl)
                     if (path.length > 0) {
                         root.showPassiveNotification("Saved to " + path, "long")
                     } else {
@@ -239,6 +236,13 @@ Controls.Dialog {
                 onClicked: mediaViewerDialog.close()
             }
         }
+    }
+
+    function show(url, type) {
+        mimeType = type
+        sourceUrl = url
+        isActualSize = false
+        open()
     }
 
     function formatTime(ms) {

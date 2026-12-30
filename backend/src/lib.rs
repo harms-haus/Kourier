@@ -1,0 +1,26 @@
+//! Everything in Kourier that talks to Google, the keyring or the disk.
+//!
+//! The Qt models only see the types of [`model`]. Nothing here may print a session, a
+//! cookie or message text.
+
+mod keyring;
+mod login;
+pub mod media;
+pub mod model;
+mod news;
+mod session;
+mod signin;
+mod slot;
+
+pub use gmessages_proto::{CancelToken, Cursor};
+pub use news::News;
+pub use session::{Backend, SendError, UiEvent, backend};
+pub use signin::SignInStage;
+
+/// Keeps core dumps off the disk, because memory holds Google cookies. Child processes
+/// inherit this.
+pub fn disable_core_dumps() {
+    let none = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: setrlimit only reads the struct, which outlives the call.
+    unsafe { libc::setrlimit(libc::RLIMIT_CORE, &none) };
+}

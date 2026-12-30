@@ -4,6 +4,7 @@ use kourier as _;
 use std::env;
 
 fn main() {
+    kourier_backend::disable_core_dumps();
     cxx_qt::init_crate!(kourier);
     cxx_qt::init_qml_module!("org.kourier");
 
@@ -25,4 +26,5 @@ fn main() {
     if let Some(app) = app.as_mut() {
         app.exec();
     }
+    kourier_backend::backend().shutdown();
 }

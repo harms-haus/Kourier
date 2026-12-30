@@ -6,12 +6,12 @@ import org.kde.kirigamiaddons.delegates as Delegates
 import QtQuick.Dialogs
 import org.kourier
 import Qt.labs.platform as Platform
+import "text.js" as TextTools
 
 Kirigami.ApplicationWindow {
     id: root
 
     property bool actuallyQuit: false
-    property var notifiedTimestamps: ({})
     property bool startBackground: Qt.application.arguments.indexOf("--background") !== -1 || Qt.application.arguments.indexOf("--invisible") !== -1
 
     visible: false
@@ -22,11 +22,13 @@ Kirigami.ApplicationWindow {
         }
     }
 
-    onActiveChanged: {
-        if (active && root.selectedConversationIndex >= 0) {
-            const convoId = root.conversationList.conversation_id(root.selectedConversationIndex);
-            root.messageListModel.mark_latest_as_read();
-            root.conversationList.mark_conversation_read(convoId);
+    // Whether the user can see the open conversation. A narrow window shows one page.
+    readonly property bool viewingConversation: active && selectedConversationId.length > 0
+        && (pageStack.wideMode || pageStack.currentIndex === 1)
+
+    onViewingConversationChanged: {
+        if (viewingConversation) {
+            root.markOpenConversationRead()
         }
     }
 
@@ -76,22 +78,70 @@ Kirigami.ApplicationWindow {
     wideScreen: width > Kirigami.Units.gridUnit * 45
 
     readonly property AppState appState: AppState {}
-    readonly property SessionController sessionController: SessionController {}
     readonly property ConversationList conversationList: ConversationList {}
     readonly property MessageList messageListModel: MessageList {}
 
-    property int selectedConversationIndex: -1
+    property string selectedConversationId: ""
     property string selectedConversationName: ""
-    property string selectedMeParticipantId: ""
     property string outgoingText: ""
+    // Unsent text by conversation id
+    property var drafts: ({})
     property int statusVisibleIndex: -1
     property int lastMessageCount: 0
     property string pendingConversationFilter: ""
     property bool userAtBottom: true
 
     // ── Staged attachments model ───────────────────────────────────
-    ListModel {
+    property ListModel stagedAttachments: ListModel {
         id: stagedAttachments
+    }
+
+    function markOpenConversationRead() {
+        root.messageListModel.mark_latest_as_read()
+        root.conversationList.mark_conversation_read(root.selectedConversationId)
+    }
+
+    function openConversation(id, name) {
+        if (id !== root.selectedConversationId) {
+            root.drafts[root.selectedConversationId] = root.outgoingText
+            stagedAttachments.clear()
+            root.selectedConversationId = id
+            root.userAtBottom = true
+            const draft = root.drafts[id] || ""
+            typingDebounce.stop()
+            if (draft.length > 0) {
+                // Bringing back a draft is not typing.
+                typingDebounce.start()
+            }
+            root.outgoingText = draft
+        }
+        root.selectedConversationName = name
+        root.statusVisibleIndex = -1
+        root.lastMessageCount = 0
+        root.messageListModel.load(id)
+        root.conversationList.mark_conversation_read(id)
+
+        // Push the conversation page if not already shown
+        if (root.pageStack.depth < 2) {
+            root.pageStack.push(conversationPageComponent)
+        }
+        root.pageStack.currentIndex = 1
+    }
+
+    // After a logout. Nothing typed may reach the next account.
+    function closeConversation() {
+        root.selectedConversationId = ""
+        root.selectedConversationName = ""
+        root.outgoingText = ""
+        root.drafts = {}
+        stagedAttachments.clear()
+        root.pendingConversationFilter = ""
+        filterDebounce.stop()
+    }
+
+    // Kirigami shows notifications as rich text, and an error can quote a server.
+    function notify(text, duration) {
+        root.showPassiveNotification(text.replace(/</g, "\u2039"), duration)
     }
 
     // ── Helper: send current message ─────────────────────────────
@@ -102,24 +152,24 @@ Kirigami.ApplicationWindow {
         if (!hasText && !hasMedia) return;
 
         const body = root.outgoingText.trim();
-        const convoId = root.conversationList.conversation_id(root.selectedConversationIndex);
+        const convoId = root.selectedConversationId;
 
         if (hasMedia) {
             // Send each attachment individually; text goes with the last one
-            for (let i = 0; i < stagedAttachments.count; i++) {
-                const fileUrl = stagedAttachments.get(i).fileUrl;
-                const caption = (i === stagedAttachments.count - 1 && hasText) ? body : "";
-                root.messageListModel.send_media(fileUrl, caption);
+            while (stagedAttachments.count > 0) {
+                const caption = stagedAttachments.count === 1 ? body : "";
+                if (!root.messageListModel.send_media(stagedAttachments.get(0).fileUrl, caption)) {
+                    return; // Keep the rest and the text, so that nothing typed is lost.
+                }
+                stagedAttachments.remove(0);
             }
-            stagedAttachments.clear();
-            root.conversationList.update_preview(convoId, hasText ? "You: " + body : "You: Media", Date.now() * 1000);
+            root.conversationList.update_preview(convoId, hasText ? "You: " + body : "You: Attachment");
         } else {
             root.messageListModel.send_message(body);
-            root.conversationList.update_preview(convoId, "You: " + body, Date.now() * 1000);
+            root.conversationList.update_preview(convoId, "You: " + body);
         }
 
         root.outgoingText = "";
-        root.messageListModel.send_typing(false);
         typingDebounce.stop();
     }
 
@@ -148,7 +198,7 @@ Kirigami.ApplicationWindow {
                 icon.name: "view-refresh"
                 onClicked: {
                     globalDrawer.close()
-                    root.conversationList.load()
+                    root.appState.activate()
                 }
             }
             Controls.ItemDelegate {
@@ -167,10 +217,8 @@ Kirigami.ApplicationWindow {
                 icon.name: "system-log-out"
                 onClicked: {
                     globalDrawer.close()
-                    root.selectedConversationIndex = -1
-                    root.selectedConversationName = ""
-                    root.sessionController.stop()
-                    root.appState.logout("")
+                    root.closeConversation()
+                    root.appState.logout()
                 }
             }
         }
@@ -192,6 +240,8 @@ Kirigami.ApplicationWindow {
     }
 
     Component.onCompleted: {
+        conversationList.watch()
+        messageListModel.watch()
         appState.initialize()
     }
 
@@ -235,16 +285,29 @@ Kirigami.ApplicationWindow {
             Kirigami.ColumnView.interactiveResizeEnabled: true
 
             // Search bar in the header
-            header: Controls.ToolBar {
-                contentItem: RowLayout {
-                    Kirigami.SearchField {
-                        Layout.fillWidth: true
+            header: ColumnLayout {
+                spacing: 0
+
+                Controls.ToolBar {
+                    Layout.fillWidth: true
+                    contentItem: Kirigami.SearchField {
                         placeholderText: "Search conversations…"
                         onTextChanged: {
                             root.pendingConversationFilter = text
                             filterDebounce.restart()
                         }
                     }
+                }
+
+                Controls.Label {
+                    Layout.fillWidth: true
+                    Layout.margins: Kirigami.Units.smallSpacing
+                    text: root.appState.connection_status
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    font: Kirigami.Theme.smallFont
+                    color: Kirigami.Theme.neutralTextColor
+                    visible: text.length > 0
                 }
             }
 
@@ -277,25 +340,13 @@ Kirigami.ApplicationWindow {
                         required property string avatar_url
                         required property bool is_group_chat
                         required property bool unread
+                        required property string conversation_id
 
                         width: conversationListView.width
-                        highlighted: conversationDelegate.index === root.selectedConversationIndex
+                        highlighted: conversationDelegate.conversation_id === root.selectedConversationId
 
                         onClicked: {
-                            const convoId = root.conversationList.conversation_id(conversationDelegate.index)
-                            root.selectedConversationIndex = conversationDelegate.index
-                            root.selectedConversationName = conversationDelegate.name
-                            root.selectedMeParticipantId = root.conversationList.me_participant_id(conversationDelegate.index)
-                            root.statusVisibleIndex = -1
-                            root.lastMessageCount = 0
-                            root.messageListModel.load(convoId)
-                            root.conversationList.mark_conversation_read(convoId)
-
-                            // Push the conversation page if not already shown
-                            if (root.pageStack.depth < 2) {
-                                root.pageStack.push(conversationPageComponent)
-                            }
-                            root.pageStack.currentIndex = 1
+                            root.openConversation(conversationDelegate.conversation_id, conversationDelegate.name)
                         }
 
                         contentItem: RowLayout {
@@ -385,7 +436,7 @@ Kirigami.ApplicationWindow {
 
                     Controls.BusyIndicator {
                         anchors.centerIn: parent
-                        running: root.conversationList.loading
+                        running: root.conversationList.loading && conversationListView.count === 0
                         visible: running
                     }
                 }
@@ -425,7 +476,7 @@ Kirigami.ApplicationWindow {
                         verticalLayoutDirection: ListView.BottomToTop
                         spacing: Kirigami.Units.mediumSpacing
                         reuseItems: false
-                        visible: !root.messageListModel.loading && root.selectedConversationIndex >= 0
+                        visible: !root.messageListModel.loading && root.selectedConversationId.length > 0
 
                         // ── Load-more state ──
                         property int _preLoadCount: 0
@@ -461,8 +512,9 @@ Kirigami.ApplicationWindow {
                             if (atYBeginning && !atYEnd && !_awaitingLoadMore && !_suppressLoadMore
                                     && count > 0 && !root.messageListModel.loading && visible) {
                                 _preLoadCount = count
-                                _awaitingLoadMore = true
                                 root.messageListModel.load_more()
+                                // False when there is nothing older
+                                _awaitingLoadMore = root.messageListModel.loading_more
                             }
                         }
 
@@ -521,6 +573,11 @@ Kirigami.ApplicationWindow {
                         // When conversation loads, scroll to bottom and suppress load_more
                         Connections {
                             target: root.messageListModel
+                            function onLoading_moreChanged() {
+                                if (!root.messageListModel.loading_more) {
+                                    messageList._awaitingLoadMore = false
+                                }
+                            }
                             function onLoadingChanged() {
                                 if (!root.messageListModel.loading && messageList.count > 0) {
                                     root.userAtBottom = true
@@ -594,7 +651,7 @@ Kirigami.ApplicationWindow {
                     Kirigami.PlaceholderMessage {
                         anchors.centerIn: parent
                         width: parent.width - Kirigami.Units.gridUnit * 4
-                        visible: root.selectedConversationIndex < 0 && !root.messageListModel.loading
+                        visible: root.selectedConversationId.length === 0 && !root.messageListModel.loading
                         text: "Select a conversation"
                         explanation: "Choose a conversation from the list to view messages."
                         icon.name: "dialog-messages"
@@ -604,7 +661,7 @@ Kirigami.ApplicationWindow {
                 // Separator above the send bar
                 Kirigami.Separator {
                     Layout.fillWidth: true
-                    visible: root.selectedConversationIndex >= 0
+                    visible: root.selectedConversationId.length > 0
                 }
 
                 // ── Staged attachments preview ──────────────────────
@@ -614,7 +671,7 @@ Kirigami.ApplicationWindow {
                     Layout.rightMargin: Kirigami.Units.largeSpacing
                     Layout.topMargin: stagedAttachments.count > 0 ? Kirigami.Units.smallSpacing : 0
                     spacing: Kirigami.Units.smallSpacing
-                    visible: stagedAttachments.count > 0 && root.selectedConversationIndex >= 0
+                    visible: stagedAttachments.count > 0 && root.selectedConversationId.length > 0
 
                     Repeater {
                         model: stagedAttachments
@@ -699,7 +756,7 @@ Kirigami.ApplicationWindow {
                     Layout.fillWidth: true
                     Layout.margins: Kirigami.Units.largeSpacing
                     spacing: Kirigami.Units.largeSpacing
-                    visible: root.selectedConversationIndex >= 0 && !root.messageListModel.loading
+                    visible: root.selectedConversationId.length > 0 && !root.messageListModel.loading
 
                     Controls.RoundButton {
                         icon.name: "list-add"
@@ -723,15 +780,10 @@ Kirigami.ApplicationWindow {
                             text: root.outgoingText
                             onTextChanged: {
                                 root.outgoingText = text
-                                // Send typing indicator with debounce
-                                if (text.trim().length > 0) {
-                                    if (!typingDebounce.running) {
-                                        root.messageListModel.send_typing(true)
-                                    }
-                                    typingDebounce.restart()
-                                } else {
-                                    root.messageListModel.send_typing(false)
-                                    typingDebounce.stop()
+                                // At most one typing notice every 5 seconds
+                                if (text.trim().length > 0 && !typingDebounce.running) {
+                                    root.messageListModel.send_typing()
+                                    typingDebounce.start()
                                 }
                             }
                             Keys.onReturnPressed: function(event) {
@@ -776,12 +828,12 @@ Kirigami.ApplicationWindow {
         id: typingDebounce
         interval: 5000
         repeat: false
-        onTriggered: root.messageListModel.send_typing(false)
     }
 
     // ── Login dialog ──
     LoginDialog {
         id: loginDialog
+        appState: root.appState
     }
 
     // ── Media Viewer Dialog ──
@@ -813,12 +865,11 @@ Kirigami.ApplicationWindow {
                     return;
                 }
 
-                let thumb = "";
+                stagedAttachments.append({ fileUrl: url, thumbUrl: "" });
                 const lower = url.toLowerCase();
                 if (lower.endsWith(".mp4") || lower.endsWith(".webm") || lower.endsWith(".3gp") || lower.endsWith(".3g2")) {
-                    thumb = root.messageListModel.get_video_thumbnail(url);
+                    root.messageListModel.request_thumbnail(url);
                 }
-                stagedAttachments.append({ fileUrl: url, thumbUrl: thumb });
             }
         }
     }
@@ -839,10 +890,6 @@ Kirigami.ApplicationWindow {
             if (appState.logged_in && loginDialog.visible) {
                 loginDialog.close()
             }
-            if (appState.logged_in && !sessionController.running) {
-                sessionController.start()
-            }
-
             if (appState.logged_in) {
                 // Replace the welcome page with conversation list
                 root.pageStack.replace(conversationListComponent)
@@ -850,53 +897,16 @@ Kirigami.ApplicationWindow {
                 // Clear everything and show the welcome page
                 root.pageStack.clear()
                 root.pageStack.push(welcomeComponent)
-                root.selectedConversationIndex = -1
-                root.selectedConversationName = ""
-                root.showPassiveNotification("Logged out", "short")
-            }
-        }
-    }
-
-    Connections {
-        target: sessionController
-
-        function onSession_started() {
-            root.conversationList.load()
-        }
-
-        function onUpdates_settled() {
-            if (!root.conversationList.loading) {
-                root.conversationList.load()
+                root.closeConversation()
+                root.conversationList.clear()
+                root.messageListModel.clear()
             }
         }
 
-        function onMessage_received(conversationId, participantId, body, transportType, messageId, tmpId, timestampMicros, statusCode, isMedia, mediaId, decryptionKey, mimeType, mediaWidth, mediaHeight) {
-            messageListModel.handle_message_event(conversationId, participantId, body, transportType, messageId, tmpId, timestampMicros, statusCode, isMedia, mediaWidth, mediaHeight)
-            conversationList.update_preview(conversationId, isMedia ? "Media" : body, timestampMicros)
-            
-            if (isMedia && mediaId.length > 0) {
-                messageListModel.queue_media_download(messageId.length > 0 ? messageId : tmpId, mediaId, decryptionKey, mimeType)
-            }
-
-            if (root.active && root.selectedConversationIndex >= 0 && root.conversationList.conversation_id(root.selectedConversationIndex) === conversationId) {
-                root.messageListModel.mark_latest_as_read();
-                root.conversationList.mark_conversation_read(conversationId);
-            }
-        }
-
-        function onConversation_updated(conversationId, name, preview, unread, lastMessageTimestamp, isGroupChat, status, avatarIdentifier) {
-            conversationList.handle_conversation_event(conversationId, name, preview, unread, lastMessageTimestamp, isGroupChat, status, avatarIdentifier)
-
-            if (unread && lastMessageTimestamp > Date.now() * 1000 - 60000000) {
-                const isViewing = (root.selectedConversationIndex >= 0 && root.conversationList.conversation_id(root.selectedConversationIndex) === conversationId)
-                
-                if (!(isViewing && root.active)) {
-                    const lastNotified = root.notifiedTimestamps[conversationId] || 0
-                    if (lastMessageTimestamp > lastNotified) {
-                        root.notifiedTimestamps[conversationId] = lastMessageTimestamp
-                        trayIcon.showMessage(name, preview, Platform.SystemTrayIcon.Information, 5000)
-                    }
-                }
+        function onNotice(text) {
+            root.notify(text, "long")
+            if (!root.active) {
+                trayIcon.showMessage("Kourier", TextTools.escapeHtml(text), Platform.SystemTrayIcon.Warning, 10000)
             }
         }
     }
@@ -904,22 +914,41 @@ Kirigami.ApplicationWindow {
     Connections {
         target: conversationList
 
-        function onLoaded() {
-            sessionController.fetch_updates()
+        function onFailed(text) {
+            root.notify(text, "long")
         }
 
-        function onAuth_error(message) {
-            root.showPassiveNotification("Authentication error: " + message, "long")
-            appState.logout(message)
+        function onNew_text(conversationId, name, preview) {
+            if (!root.viewingConversation || conversationId !== root.selectedConversationId) {
+                // The desktop shows the body as rich text.
+                trayIcon.showMessage(name, TextTools.escapeHtml(preview), Platform.SystemTrayIcon.Information, 5000)
+            }
         }
     }
 
     Connections {
         target: messageListModel
 
-        function onAuth_error(message) {
-            root.showPassiveNotification("Authentication error: " + message, "long")
-            appState.logout(message)
+        function onFailed(text) {
+            root.notify(text, "long")
+        }
+
+        function onMessage_arrived() {
+            if (root.viewingConversation) {
+                root.markOpenConversationRead()
+            }
+        }
+
+        function onMedia_ready(url, mimeType) {
+            mediaViewerDialog.show(url, mimeType)
+        }
+
+        function onThumbnail_ready(fileUrl, thumbnailUrl) {
+            for (let i = 0; i < stagedAttachments.count; i++) {
+                if (stagedAttachments.get(i).fileUrl === fileUrl) {
+                    stagedAttachments.setProperty(i, "thumbUrl", thumbnailUrl)
+                }
+            }
         }
     }
 }

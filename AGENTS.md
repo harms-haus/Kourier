@@ -9,7 +9,17 @@ In /references/cxx-qt/examples, the cxx-qt examples live. Inspect them for detai
 
 You can also retrieve the cxx-qt book. Particularly useful chapters might be https://kdab.github.io/cxx-qt/book/concepts/generated_qobject.html and https://kdab.github.io/cxx-qt/book/concepts/types.html
 
-We already have a Rust library that handles the protocol communication: libgmessages-rs.
+Layout
+- `vendor/gmessages-proto`: the protocol library, a patched copy. See `vendor/README.md`.
+- `backend`: login, keyring, connection, downloads. No Qt, so its tests run with plain `cargo test -p kourier-backend`.
+- `signin`: the Google sign-in window. It is a separate process because it uses GTK and WebKit.
+- `src/app_state`: thin Qt models on top of `backend`. `src/qml`: the interface.
+- QML tests: `/usr/lib/qt6/bin/qmltestrunner -platform offscreen -import tests/qml/stubs -input tests/qml`. `/usr/bin/qmltestrunner` is Qt 5 on Arch.
+
+Security rules
+- A session holds Google cookies, which open the whole Google account. Never print one or write it outside the keyring. Never print message text.
+- Text from messages, names and servers is untrusted. Show it with `Text.PlainText`, or through `linkify` in `text.js`.
+- Fetch nothing because a message mentions it. Never run `ffmpeg` on a received file.
 
 Standards
 - Maintainable, readable, well-structured code
@@ -20,7 +30,8 @@ Standards
 
 Learnings
 - For CXX-Qt: keep at least one `#[cxx_qt::bridge]` in `src/lib.rs` and include only `src/lib.rs` in `build.rs` `.files(...)`; referencing `src/main.rs` can break the build with `no #[cxx::bridge] module found`
-- For QR refresh: regenerate the QR by creating a fresh `AuthData` and new pairing stream each cycle; reusing the same auth keeps the QR unchanged and the pairing stream times out
+- Qt's JavaScript engine lacks newer methods such as `String.matchAll`. Test QML scripts with `qmltestrunner`, not node.
+- `secret-tool store` cuts secrets off at 8192 bytes and still exits 0.
 
 File Structure & Refactoring Rules
 - NEVER create mega-files!

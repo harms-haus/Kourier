@@ -1,234 +1,133 @@
-use crate::ffi;
 use core::pin::Pin;
-use cxx_qt::{CxxQtThread, CxxQtType, Threading};
+use cxx_qt::Threading;
 use cxx_qt_lib::QString;
-use libgmessages_rs::{auth::AuthData, gmclient::GMClient, store::AuthDataStore};
-use std::sync::{atomic::AtomicBool, Arc};
-use std::time::Duration;
+use kourier_backend::{backend, SignInStage, UiEvent};
 
-use super::*;
-// ── AppState ─────────────────────────────────────────────────────
+use crate::ffi;
 
+#[derive(Default)]
 pub struct AppStateRust {
     pub logged_in: bool,
     pub login_in_progress: bool,
-    pub qr_url: QString,
-    pub qr_svg_data_url: QString,
+    pub pairing_emoji: QString,
     pub status_message: QString,
-    login_stop: Arc<AtomicBool>,
+    pub connection_status: QString,
 }
 
-impl Default for AppStateRust {
-    fn default() -> Self {
-        Self {
-            logged_in: false,
-            login_in_progress: false,
-            qr_url: QString::from(""),
-            qr_svg_data_url: QString::from(""),
-            status_message: QString::from("Not logged in"),
-            login_stop: Arc::new(AtomicBool::new(false)),
-        }
-    }
-}
-
-impl crate::ffi::AppState {
-    pub fn start_login(mut self: Pin<&mut Self>, _remember_device: bool) {
-        if *self.logged_in() || *self.login_in_progress() {
-            return;
-        }
-
-        self.as_mut().set_login_in_progress(true);
-        self.as_mut().set_qr_url(QString::from(""));
-        self.as_mut().set_qr_svg_data_url(QString::from(""));
-        self.as_mut()
-            .set_status_message(QString::from("Starting QR login..."));
-
-        // Reset the stop flag
-        self.rust()
-            .login_stop
-            .store(false, std::sync::atomic::Ordering::SeqCst);
-        let stop_flag = self.rust().login_stop.clone();
-
-        let qt_thread: CxxQtThread<ffi::AppState> = self.qt_thread();
-        let ui_thread = qt_thread.clone();
-
-        spawn(async move {
-            let store = AuthDataStore::default_store();
-
-            let result: Result<bool, String> = async {
-                loop {
-                    if stop_flag.load(std::sync::atomic::Ordering::Relaxed) {
-                        return Ok(false);
-                    }
-
-                    let auth = AuthData::new().map_err(|e| e.to_string())?;
-                    let client = GMClient::new(auth);
-                    let _ = client.fetch_config().await;
-
-                    let (qr_url, stream) = match client.start_qr_pairing_stream().await {
-                        Ok(res) => res,
-                        Err(e) => {
-                            eprintln!("Failed to start QR pairing stream: {}", e);
-                            tokio::time::sleep(Duration::from_secs(2)).await;
-                            continue;
-                        }
-                    };
-
-                    let qr_url_string = qr_url.to_string();
-                    let svg_data_url =
-                        qr_to_svg_data_url(&qr_url_string).map_err(|e| e.to_string())?;
-
-                    let _ = ui_thread.queue(move |mut qobject: Pin<&mut ffi::AppState>| {
-                        qobject.as_mut().set_qr_url(QString::from(&qr_url_string));
-                        qobject
-                            .as_mut()
-                            .set_qr_svg_data_url(QString::from(&svg_data_url));
-                        qobject
-                            .as_mut()
-                            .set_status_message(QString::from("Scan the QR code"));
-                    });
-
-                    let paired = tokio::time::timeout(
-                        Duration::from_secs(20),
-                        client.wait_for_qr_pairing_on_stream(stream, Duration::from_secs(20)),
-                    )
-                    .await;
-
-                    match paired {
-                        Ok(Ok(Some(_))) => {
-                            // Save auth to disk
-                            let auth_handle = client.auth();
-                            let auth = auth_handle.lock().await;
-                            store.save(&auth).map_err(|e| e.to_string())?;
-                            drop(auth);
-                            // Store client in shared session
-                            set_client(client).await;
-                            return Ok(true);
-                        }
-                        Ok(Ok(None)) => continue,
-                        Ok(Err(e)) => {
-                            eprintln!("QR pairing stream error: {}", e);
-                            tokio::time::sleep(Duration::from_secs(2)).await;
-                            continue;
-                        }
-                        Err(_) => continue, // timeout → refresh QR
-                    }
-                }
-            }
-            .await;
-
-            match result {
-                Ok(true) => {
-                    let _ = qt_thread.queue(|mut qobject: Pin<&mut ffi::AppState>| {
-                        qobject.as_mut().set_logged_in(true);
-                        qobject.as_mut().set_login_in_progress(false);
-                        qobject
-                            .as_mut()
-                            .set_status_message(QString::from("Logged in"));
-                    });
-                }
-                Ok(false) => {
-                    let _ = qt_thread.queue(|mut qobject: Pin<&mut ffi::AppState>| {
-                        qobject.as_mut().set_login_in_progress(false);
-                        qobject
-                            .as_mut()
-                            .set_status_message(QString::from("Login cancelled"));
-                    });
-                }
-                Err(error) => {
-                    let message = format!("Login failed: {error}");
-                    let _ = qt_thread.queue(move |mut qobject: Pin<&mut ffi::AppState>| {
-                        qobject.as_mut().set_login_in_progress(false);
-                        qobject.as_mut().set_status_message(QString::from(&message));
-                    });
-                }
-            }
-        });
-    }
-
-    pub fn cancel_login(self: Pin<&mut Self>) {
-        self.rust()
-            .login_stop
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-    }
-
+impl ffi::AppState {
+    /// Loads the saved login and starts listening to the connection. Call once.
     pub fn initialize(self: Pin<&mut Self>) {
-        let qt_thread: CxxQtThread<ffi::AppState> = self.qt_thread();
-
-        spawn(async move {
-            crate::app_state::utils::cleanup_old_cache_files();
-            let store = AuthDataStore::default_store();
-            let result = store.load();
-
-            match result {
-                Ok(Some(auth)) => {
-                    // Pre-populate the shared client
-                    let client = GMClient::new(auth);
-                    set_client(client).await;
-                    let _ = qt_thread.queue(|mut qobject: Pin<&mut ffi::AppState>| {
-                        qobject.as_mut().set_logged_in(true);
-                        qobject.as_mut().set_login_in_progress(false);
-                        qobject
-                            .as_mut()
-                            .set_status_message(QString::from("Logged in"));
-                        qobject.as_mut().initialized(true);
-                    });
-                }
-                Ok(None) => {
-                    let _ = qt_thread.queue(|mut qobject: Pin<&mut ffi::AppState>| {
-                        qobject.as_mut().set_logged_in(false);
-                        qobject.as_mut().set_login_in_progress(false);
-                        qobject
-                            .as_mut()
-                            .set_status_message(QString::from("Not logged in"));
-                        qobject.as_mut().initialized(false);
-                    });
-                }
-                Err(error) => {
-                    let message = format!("Auth load failed: {error}");
-                    let _ = qt_thread.queue(move |mut qobject: Pin<&mut ffi::AppState>| {
-                        qobject.as_mut().set_logged_in(false);
-                        qobject.as_mut().set_login_in_progress(false);
-                        qobject.as_mut().set_status_message(QString::from(&message));
-                        qobject.as_mut().initialized(false);
-                    });
+        let ui = self.qt_thread();
+        let mut events = backend().subscribe();
+        backend().spawn(async move {
+            while let Some(event) = events.recv().await {
+                let sent = match event {
+                    UiEvent::Status(text) => ui.queue(move |mut app| {
+                        app.as_mut().set_connection_status(QString::from(&text));
+                    }),
+                    UiEvent::Notice(text) => ui.queue(move |app| app.notice(&QString::from(&text))),
+                    UiEvent::LoggedOut(reason) => ui.queue(move |app| app.logged_out(&reason)),
+                    _ => continue,
+                };
+                if sent.is_err() {
+                    break;
                 }
             }
         });
-    }
 
-    pub fn logout(self: Pin<&mut Self>, reason: &QString) {
-        let message = reason.to_string();
-        let qt_thread: CxxQtThread<ffi::AppState> = self.qt_thread();
-
-        spawn(async move {
-            clear_client().await;
-            let store = AuthDataStore::default_store();
-            if let Err(e) = store.delete() {
-                eprintln!("auth delete failed: {e}");
-            }
-            let _ = qt_thread.queue(move |mut qobject: Pin<&mut ffi::AppState>| {
-                qobject.as_mut().set_logged_in(false);
-                qobject.as_mut().set_login_in_progress(false);
-                if message.is_empty() {
-                    qobject
-                        .as_mut()
-                        .set_status_message(QString::from("Not logged in"));
-                } else {
-                    qobject
-                        .as_mut()
-                        .set_status_message(QString::from(message.as_str()));
+        let ui = self.qt_thread();
+        backend().spawn(async move {
+            backend().cache().trim();
+            let restored = backend().restore().await;
+            let _ = ui.queue(move |mut app| {
+                let logged_in = matches!(restored, Ok(true));
+                app.as_mut().set_logged_in(logged_in);
+                if logged_in {
+                    backend().connect();
+                }
+                app.as_mut().initialized(logged_in);
+                if let Err(e) = restored {
+                    let text = format!("The saved login could not be read. {e}");
+                    app.notice(&QString::from(&text));
                 }
             });
         });
     }
 
-    pub fn clear_cache(self: Pin<&mut Self>) {
-        spawn(async move {
-            let _ = std::fs::remove_dir_all(std::env::temp_dir().join("kourier_media"));
-            let _ = std::fs::remove_dir_all(std::env::temp_dir().join("kourier_link_previews"));
-            let _ = std::fs::remove_dir_all(std::env::temp_dir().join("kourier_avatars"));
-            shared().avatars.write().await.clear();
+    /// Opens the Google sign-in window, then waits for the phone.
+    pub fn start_login(mut self: Pin<&mut Self>, remember: bool) {
+        if *self.logged_in() || *self.login_in_progress() {
+            return;
+        }
+        self.as_mut().set_login_in_progress(true);
+
+        let ui = self.qt_thread();
+        backend().spawn(async move {
+            let stages = ui.clone();
+            let result = backend()
+                .sign_in(remember, move |stage| {
+                    let (text, emoji) = match stage {
+                        SignInStage::Window => ("Sign in to Google in the window that opened.", ""),
+                        SignInStage::Phone => ("Contacting your phone…", ""),
+                        SignInStage::Emoji(e) => ("Tap this emoji on your phone.", e),
+                    };
+                    let _ = stages.queue(move |mut app| {
+                        app.as_mut().set_status_message(QString::from(text));
+                        app.as_mut().set_pairing_emoji(QString::from(emoji));
+                    });
+                })
+                .await;
+            let _ = ui.queue(move |mut app| {
+                app.as_mut().set_login_in_progress(false);
+                app.as_mut().set_pairing_emoji(QString::default());
+                match result {
+                    Ok(warning) => {
+                        app.as_mut().set_status_message(QString::default());
+                        app.as_mut().set_logged_in(true);
+                        backend().connect();
+                        if let Some(warning) = warning {
+                            app.notice(&QString::from(&warning));
+                        }
+                    }
+                    Err(e) => app.as_mut().set_status_message(QString::from(&e)),
+                }
+            });
         });
+    }
+
+    pub fn cancel_login(self: Pin<&mut Self>) {
+        backend().cancel_sign_in();
+    }
+
+    pub fn logout(mut self: Pin<&mut Self>) {
+        self.as_mut().set_connection_status(QString::from("Logging out…"));
+        let ui = self.qt_thread();
+        backend().spawn(async move {
+            let left_over = backend().log_out().await.err();
+            let _ = ui.queue(move |app| app.logged_out(left_over.as_deref().unwrap_or("Logged out")));
+        });
+    }
+
+    fn logged_out(mut self: Pin<&mut Self>, reason: &str) {
+        self.as_mut().set_connection_status(QString::default());
+        self.as_mut().set_logged_in(false);
+        self.notice(&QString::from(reason));
+    }
+
+    /// Takes over from another browser session, or connects again after a refusal.
+    pub fn activate(self: Pin<&mut Self>) {
+        let ui = self.qt_thread();
+        backend().spawn(async move {
+            if let Err(e) = backend().activate().await {
+                eprintln!("refresh: {e}");
+                let _ = ui.queue(move |app| {
+                    app.notice(&QString::from(&format!("Could not refresh: {e}")));
+                });
+            }
+        });
+    }
+
+    pub fn clear_cache(self: Pin<&mut Self>) {
+        backend().clear_cache();
     }
 }
