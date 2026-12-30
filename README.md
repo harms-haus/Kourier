@@ -1,6 +1,6 @@
 # Kourier
 
-An unofficial native KDE desktop client for Google Messages (SMS/RCS), built with Rust, CXX-Qt, and KDE Kirigami. It interfaces with the Google Messages web client APIs via `libgmessages-rs` to provide a fast and seamless native messaging experience on Linux.
+An unofficial native KDE desktop client for Google Messages (SMS/RCS), built with Rust, CXX-Qt, and KDE Kirigami. It talks to the Google Messages web client APIs through `gmessages-proto` (in `vendor/`) to provide a fast and seamless native messaging experience on Linux.
 
 ![Kourier Logo](src/svg/kourier.svg)
 
@@ -19,8 +19,10 @@ An unofficial native KDE desktop client for Google Messages (SMS/RCS), built wit
 - Rust (Cargo)
 - CMake
 - KDE Extra CMake Modules (`extra-cmake-modules`)
-- Qt6 (`qt6-base`, `qt6-declarative`)
-- KDE Kirigami (`kirigami`)
+- Qt6 (`qt6-base`, `qt6-declarative`, `qt6-multimedia`)
+- KDE Kirigami (`kirigami`, `kirigami-addons`, `qqc2-desktop-style`)
+- WebKitGTK (`webkit2gtk-4.1`, `gtk3`): the Google sign-in window
+- libsecret (`libsecret`): its `secret-tool` keeps the login in your desktop keyring
 
 ### Optional Runtime Dependencies
 - FFmpeg (`ffmpeg`): Required for generating and displaying video thumbnails.
@@ -49,8 +51,12 @@ You can directly run the application using Cargo during development:
 cargo run
 ```
 
-## Storage & Authentication
+## Storage and sign-in
 
-Auth data is stored securely by the underlying library via `AuthDataStore::default_store()` in your local user data directory. This handles and maintains the pairing credentials to your phone.
+You sign in to Google in a separate window, then tap an emoji on your phone to pair it. The login holds Google cookies, so Kourier keeps it only in your desktop keyring, under the name "Kourier login". If the keyring is missing or locked, the login lasts until Kourier closes.
 
-- **Storage Path**: `~/.local/share/GMMessages/auth_data.json` (or your OS equivalent of `dirs::data_dir()`).
+Pictures and videos are cached in `~/.cache/kourier/private`, which only your user can read. "Log out" unpairs the phone and deletes the login and the cache.
+
+## License
+
+Kourier is distributed under [AGPL-3.0-only](LICENSE), because it includes `gmessages-proto`, which uses that license. The original Kourier code by ripdog names BSD-2-Clause in `Cargo.toml` and GPL-3.0-or-later in `PKGBUILD`, up to version 0.3.1.
