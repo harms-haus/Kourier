@@ -29,6 +29,13 @@ impl Default for Cache {
 }
 
 impl Cache {
+    #[cfg(test)]
+    pub(crate) fn for_test(name: &str) -> (Cache, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("kourier-cache-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        (Cache { dir: dir.clone() }, dir)
+    }
+
     /// The file for an id. Ids come from the network, so only their hash is in the name.
     pub fn path(&self, kind: &str, id: &str, extension: &str) -> PathBuf {
         let hash: String = Sha256::digest(format!("{kind}\0{id}"))
@@ -114,20 +121,6 @@ impl Cache {
     }
 }
 
-/// The extension for a picture Qt can show, judged by content and not by the sender's word.
-pub fn picture_extension(data: &[u8]) -> Option<&'static str> {
-    let brand = data.get(4..12).unwrap_or_default();
-    match data {
-        [0x89, b'P', b'N', b'G', ..] => Some("png"),
-        [0xff, 0xd8, 0xff, ..] => Some("jpg"),
-        [b'G', b'I', b'F', b'8', ..] => Some("gif"),
-        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("webp"),
-        _ if [b"ftypheic", b"ftypheix", b"ftypmif1"].iter().any(|b| *b == brand) => Some("heic"),
-        _ if brand == b"ftypavif" => Some("avif"),
-        _ => None,
-    }
-}
-
 pub fn video_extension(mime: &str) -> &'static str {
     match mime {
         "video/webm" => "webm",
@@ -159,9 +152,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     fn cache(name: &str) -> Cache {
-        let dir = std::env::temp_dir().join(format!("kourier-cache-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        Cache { dir }
+        Cache::for_test(name).0
     }
 
     #[test]
@@ -202,11 +193,4 @@ mod tests {
         c.clear().unwrap();
     }
 
-    #[test]
-    fn pictures_are_judged_by_content() {
-        assert_eq!(picture_extension(b"\x89PNG\r\n\x1a\n"), Some("png"));
-        assert_eq!(picture_extension(b"\0\0\0\x18ftypheic"), Some("heic"));
-        assert_eq!(picture_extension(b"<svg xmlns='http://www.w3.org/2000/svg'>"), None);
-        assert_eq!(picture_extension(b""), None);
-    }
 }

@@ -5,15 +5,24 @@ function escapeHtml(text) {
         .replace(/"/g, "&quot;").replace(/'/g, "&#39;")
 }
 
+// A regular expression for this takes quadratic time.
+function trimEnd(text, characters) {
+    let end = text.length
+    while (end > 0 && characters.includes(text[end - 1])) {
+        end--
+    }
+    return text.slice(0, end)
+}
+
 // Rich text for a message: everything is escaped, and only web addresses become links.
 // Qt has no other way to set the color of a link in a TextEdit.
 function linkify(text, linkColor) {
-    const address = /https?:\/\/[^\s<>"']+/gi
+    const address = /https?:\/\/[^\s<>"'\\]+/gi
     let html = ""
     let end = 0
     // Qt's engine has no matchAll.
     for (let match = address.exec(text); match; match = address.exec(text)) {
-        const url = match[0].replace(/[.,;:!?)\]]+$/, "")
+        const url = trimEnd(match[0], ".,;:!?)]")
         html += escapeHtml(text.slice(end, match.index))
         html += '<a style="color:' + linkColor + '" href="' + escapeHtml(url) + '">' + escapeHtml(url) + "</a>"
         end = match.index + url.length

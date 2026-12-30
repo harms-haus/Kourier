@@ -125,6 +125,25 @@ TestCase {
         compare(field.text, "")
     }
 
+    function test_a_reply_goes_with_the_next_message_only() {
+        win.replyTo("m1", "Ann", "lunch?")
+        verify(field.activeFocus || !win.active)
+        waitForRendering(win.contentItem)
+        const composer = find(win.pageStack, item => item.app === win)
+        verify(composer.height < win.height / 3, "leaves room for the messages")
+        type("yes")
+        win.doSendMessage()
+        type("noon")
+        win.doSendMessage()
+        compare(win.messageListModel.replies, ["m1", ""])
+    }
+
+    function test_a_reply_does_not_follow_into_another_conversation() {
+        win.replyTo("m1", "Ann", "lunch?")
+        win.openConversation("b", "Bob")
+        compare(win.replyId, "")
+    }
+
     function test_logging_out_forgets_the_search() {
         win.pendingConversationFilter = "ann"
         win.appState.logged_in = false

@@ -1,9 +1,23 @@
 import QtTest
 import "../../src/qml/text.js" as TextTools
 
-// Run with: /usr/lib/qt6/bin/qmltestrunner -platform offscreen -input tests/qml
+// AGENTS.md has the command to run these.
 TestCase {
     name: "Text"
+
+    function test_a_long_row_of_dots_does_not_block() {
+        const start = Date.now()
+        const html = TextTools.linkify("https://a" + ".".repeat(50000) + "x", "red")
+        verify(html.includes("x</a>"))
+        verify(Date.now() - start < 300, Date.now() - start)
+    }
+
+    // Some readers of addresses take the part before the backslash as the host.
+    function test_a_backslash_ends_the_address() {
+        const html = TextTools.linkify("https://google.test\\@evil.test/x", "red")
+        verify(html.includes('href="https://google.test"'), html)
+        verify(!/href="[^"]*evil/.test(html), html)
+    }
 
     function test_linkify_data() {
         return [

@@ -51,7 +51,9 @@ mod tests {
             is_group: false,
             in_inbox: true,
             last_activity: minute * 60_000_000,
+            colour: String::new(),
             others: vec![],
+            own_ids: vec![],
         }
     }
 

@@ -3,6 +3,8 @@
 mod events;
 mod files;
 mod load;
+mod preview;
+mod react;
 mod send;
 
 use std::collections::HashMap;
@@ -10,13 +12,13 @@ use std::collections::HashMap;
 use core::pin::Pin;
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::QString;
-use kourier_backend::model::Message;
-use kourier_backend::{CancelToken, Cursor};
+use kourier_backend::model::{Message, Person};
+use kourier_backend::{CancelToken, Cursor, LinkPreview};
 
-use super::utils::{format_human_message_time, format_section_date};
+use super::utils::{file_url, format_human_message_time, format_section_date};
 use crate::ffi::{self, QHash_i32_QByteArray, QModelIndex, QVariant};
 
-const ROLES: [&str; 18] = [
+const ROLES: [&str; 30] = [
     "body",
     "from_me",
     "transport_type",
@@ -35,6 +37,18 @@ const ROLES: [&str; 18] = [
     "media_width",
     "media_height",
     "is_local",
+    "sender_name",
+    "sender_colour",
+    "shows_sender",
+    "reactions",
+    "reply_to",
+    "reply_name",
+    "reply_text",
+    "link_url",
+    "link_host",
+    "link_title",
+    "link_text",
+    "link_image",
 ];
 /// How many conversations to keep in memory.
 const CACHED: usize = 10;
@@ -54,6 +68,17 @@ struct Item {
     media_url: QString,
     thumbnail_url: QString,
     media_state: MediaState,
+    link: Link,
+}
+
+#[derive(Clone)]
+enum Link {
+    /// Nobody has looked at the message yet.
+    Unknown,
+    Pending,
+    /// The page offers nothing, or there is no link.
+    None,
+    Shown(LinkPreview),
 }
 
 impl From<Message> for Item {
@@ -64,6 +89,7 @@ impl From<Message> for Item {
             media_url: QString::default(),
             thumbnail_url: QString::default(),
             media_state: if is_video { MediaState::Offered } else { MediaState::Loading },
+            link: Link::Unknown,
         }
     }
 }
@@ -76,10 +102,16 @@ impl Item {
             (Some(old), Some(new)) => self.message.is_local() || old.is_same_file(new),
             _ => false,
         };
+        let same_text = self.message.body == message.body;
+        let mut new = Item::from(message);
+        if same_text {
+            new.link = std::mem::replace(&mut self.link, Link::None);
+        }
         if same_file {
-            self.message = message;
+            self.message = new.message;
+            self.link = new.link;
         } else {
-            *self = Item::from(message);
+            *self = new;
         }
     }
 }
@@ -87,6 +119,14 @@ impl Item {
 /// Finds a message by its id, or by the temporary id it had on its way.
 fn find(items: &[Item], id: &str, tmp_id: &str) -> Option<usize> {
     items.iter().position(|i| i.message.id == id || (!tmp_id.is_empty() && i.message.id == tmp_id))
+}
+
+/// What a quote of the message shows.
+fn summary(m: &Message) -> &str {
+    match &m.media {
+        Some(media) if m.body.is_empty() => if media.is_video() { "Video" } else { "Picture" },
+        _ => &m.body,
+    }
 }
 
 struct Cached {
@@ -104,6 +144,13 @@ pub struct MessageListRust {
     cache: HashMap<String, Cached>,
     /// Pictures by participant id.
     avatars: HashMap<String, QString>,
+    /// Everyone else in the conversation, by participant id.
+    people: HashMap<String, Person>,
+    own_ids: Vec<String>,
+    is_group: bool,
+    pub link_previews: bool,
+    /// Messages whose reaction is on its way, and whether the phone reported them since.
+    reacting: HashMap<String, bool>,
     /// Uploads that can still be stopped, by temporary id.
     uploads: HashMap<String, CancelToken>,
     /// Stops the automatic downloads of the conversation shown before.
@@ -149,8 +196,53 @@ impl ffi::MessageList {
             15 => QVariant::from(&m.media.as_ref().map_or(0, |media| media.width)),
             16 => QVariant::from(&m.media.as_ref().map_or(0, |media| media.height)),
             17 => QVariant::from(&m.is_local()),
+            18 => text(self.name_of(m)),
+            19 => text(self.people.get(&m.sender_id).map_or("", |p| &p.colour)),
+            20 => QVariant::from(&self.shows_sender(row)),
+            21 => text(&self.reactions_json(m)),
+            22 => text(m.reply_to.as_deref().unwrap_or_default()),
+            23 | 24 => {
+                let quoted = m.reply_to.as_ref().and_then(|id| self.position(id));
+                let quoted = quoted.map(|row| &self.items[row].message);
+                match (role, quoted) {
+                    (23, Some(q)) => text(self.name_of(q)),
+                    (24, Some(q)) => text(summary(q)),
+                    (24, None) if m.reply_to.is_some() => text("Earlier message"),
+                    _ => text(""),
+                }
+            }
+            25..=29 => {
+                let Link::Shown(link) = &item.link else { return text("") };
+                match role {
+                    25 => text(&link.url),
+                    26 => text(&link.host),
+                    27 => text(&link.title),
+                    28 => text(&link.description),
+                    _ => QVariant::from(&link.image.as_deref().map(file_url).unwrap_or_default()),
+                }
+            }
             _ => QVariant::default(),
         }
+    }
+
+    fn name_of<'a>(&'a self, m: &'a Message) -> &'a str {
+        if m.from_me {
+            return "You";
+        }
+        self.people.get(&m.sender_id).map_or(&m.sender_name, |p| &p.name)
+    }
+
+    /// Groups name the sender above the first of their messages in a row.
+    fn shows_sender(&self, row: usize) -> bool {
+        let m = &self.items[row].message;
+        let day = |m: &Message| format_section_date(m.timestamp);
+        self.is_group
+            && !m.from_me
+            && !m.is_notice
+            && self.items.get(row + 1).is_none_or(|older| {
+                let older = &older.message;
+                older.is_notice || older.sender_id != m.sender_id || day(older) != day(m)
+            })
     }
 
     pub fn role_names(&self) -> QHash_i32_QByteArray {
@@ -165,6 +257,20 @@ impl ffi::MessageList {
         find(&self.items, id, "")
     }
 
+    /// The row of a message, or -1.
+    pub fn row_of(&self, id: &QString) -> i32 {
+        self.position(&id.to_string()).map_or(-1, |row| row as i32)
+    }
+
+    fn all_changed(mut self: Pin<&mut Self>) {
+        if !self.items.is_empty() {
+            let root = QModelIndex::default();
+            let last = self.items.len() as i32 - 1;
+            let (first, last) = (self.index(0, 0, &root), self.index(last, 0, &root));
+            self.as_mut().data_changed(&first, &last);
+        }
+    }
+
     fn row_changed(mut self: Pin<&mut Self>, row: usize) {
         let index = self.index(row as i32, 0, &QModelIndex::default());
         self.as_mut().data_changed(&index, &index);
@@ -172,16 +278,28 @@ impl ffi::MessageList {
 
     fn insert(mut self: Pin<&mut Self>, row: usize, item: Item) {
         self.as_mut().begin_insert_rows(&QModelIndex::default(), row as i32, row as i32);
+        let id = item.message.id.clone();
         self.as_mut().rust_mut().items.insert(row, item);
         self.as_mut().end_insert_rows();
-        self.newer_neighbour_changed(row);
+        self.as_mut().newer_neighbour_changed(row);
+        self.quotes_changed(&id);
     }
 
     fn remove(mut self: Pin<&mut Self>, row: usize) {
         self.as_mut().begin_remove_rows(&QModelIndex::default(), row as i32, row as i32);
-        self.as_mut().rust_mut().items.remove(row);
+        let removed = self.as_mut().rust_mut().items.remove(row);
         self.as_mut().end_remove_rows();
-        self.newer_neighbour_changed(row);
+        self.as_mut().newer_neighbour_changed(row);
+        self.quotes_changed(&removed.message.id);
+    }
+
+    /// Updates the messages that quote this one.
+    fn quotes_changed(mut self: Pin<&mut Self>, id: &str) {
+        for row in 0..self.items.len() {
+            if self.items[row].message.reply_to.as_deref() == Some(id) {
+                self.as_mut().row_changed(row);
+            }
+        }
     }
 
     /// Whether a message shows a date depends on the next older one.

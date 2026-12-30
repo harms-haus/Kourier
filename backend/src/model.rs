@@ -12,6 +12,9 @@ pub enum AvatarId {
 #[derive(Clone)]
 pub struct Person {
     pub participant_id: String,
+    pub name: String,
+    /// `#rrggbb`, or empty.
+    pub colour: String,
     pub avatar: AvatarId,
 }
 
@@ -26,8 +29,12 @@ pub struct Conversation {
     pub in_inbox: bool,
     /// Microseconds since the Unix epoch.
     pub last_activity: i64,
+    /// `#rrggbb`, or empty.
+    pub colour: String,
     /// Everyone but us.
     pub others: Vec<Person>,
+    /// Our participant ids, one for each SIM.
+    pub own_ids: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +88,36 @@ impl Media {
     }
 }
 
+/// One emoji under a message.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reaction {
+    pub emoji: String,
+    /// Participant ids.
+    pub by: Vec<String>,
+    /// A picture we cannot show or send. `emoji` only stands in for it.
+    pub is_picture: bool,
+}
+
+impl Reaction {
+    pub fn is_ours(&self, own_ids: &[String]) -> bool {
+        self.by.iter().any(|id| own_ids.contains(id))
+    }
+}
+
+/// Replaces our reaction, as the phone will. `None` removes it.
+pub fn set_own_reaction(list: &mut Vec<Reaction>, own_ids: &[String], emoji: Option<&str>) {
+    for r in list.iter_mut() {
+        r.by.retain(|id| !own_ids.contains(id));
+    }
+    if let (Some(emoji), Some(me)) = (emoji, own_ids.first()) {
+        match list.iter_mut().find(|r| r.emoji == emoji && !r.is_picture) {
+            Some(r) => r.by.push(me.clone()),
+            None => list.push(Reaction { emoji: emoji.to_owned(), by: vec![me.clone()], is_picture: false }),
+        }
+    }
+    list.retain(|r| !r.by.is_empty());
+}
+
 #[derive(Clone, PartialEq)]
 pub struct Message {
     /// The phone's id, or the temporary one while a message is on its way.
@@ -88,6 +125,8 @@ pub struct Message {
     pub tmp_id: String,
     pub conversation_id: String,
     pub sender_id: String,
+    /// Often empty. The conversation knows the names of its members.
+    pub sender_name: String,
     pub body: String,
     /// Microseconds since the Unix epoch.
     pub timestamp: i64,
@@ -99,6 +138,9 @@ pub struct Message {
     /// 1 to 3 are SMS and MMS, 4 is RCS.
     pub transport: i64,
     pub media: Option<Media>,
+    pub reactions: Vec<Reaction>,
+    /// Id of the message this one answers.
+    pub reply_to: Option<String>,
 }
 
 impl Message {
@@ -109,6 +151,7 @@ impl Message {
             tmp_id,
             conversation_id: conversation,
             sender_id: String::new(),
+            sender_name: String::new(),
             body,
             timestamp,
             delivery: Delivery::Sending,
@@ -117,6 +160,8 @@ impl Message {
             is_deleted: false,
             transport: 4,
             media: None,
+            reactions: vec![],
+            reply_to: None,
         }
     }
 
@@ -141,8 +186,16 @@ impl From<&gm::Conversation> for Conversation {
             } else {
                 return None;
             };
-            Some(Person { participant_id: p.id.clone(), avatar })
+            Some(Person {
+                participant_id: p.id.clone(),
+                name: p.display_name().to_owned(),
+                colour: colour(&p.colour),
+                avatar,
+            })
         });
+        let own_ids = c.participants.iter().filter(|p| p.is_me).map(|p| &p.id);
+        let mut own_ids: Vec<String> = [&c.our_participant_id].into_iter().chain(own_ids).cloned().collect();
+        own_ids.retain(|id| !id.is_empty());
         Conversation {
             id: c.id.clone(),
             name: c.name.clone(),
@@ -151,8 +204,20 @@ impl From<&gm::Conversation> for Conversation {
             is_group: c.is_group,
             in_inbox: c.folder() == Some(gm::Folder::Inbox),
             last_activity: c.last_activity.as_micros(),
+            colour: colour(&c.colour),
             others: others.collect(),
+            own_ids,
         }
+    }
+}
+
+/// The phone writes colours with or without `#`. Anything else becomes empty.
+fn colour(hex: &str) -> String {
+    let digits = hex.trim_start_matches('#');
+    if digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        format!("#{digits}")
+    } else {
+        String::new()
     }
 }
 
@@ -203,6 +268,15 @@ fn media(m: &gm::Media) -> Media {
     }
 }
 
+fn reactions(groups: &[gm::ReactionGroup]) -> Vec<Reaction> {
+    let shown = groups.iter().filter(|g| !g.participant_ids.is_empty()).map(|g| Reaction {
+        is_picture: g.emoji.is_empty(),
+        emoji: if g.emoji.is_empty() { "\u{2b50}".into() } else { g.emoji.clone() },
+        by: g.participant_ids.clone(),
+    });
+    shown.collect()
+}
+
 impl From<&gm::Message> for Message {
     fn from(m: &gm::Message) -> Self {
         let tmp_id = m.tmp_id.clone().unwrap_or_default();
@@ -210,7 +284,10 @@ impl From<&gm::Message> for Message {
         let mut shown = None;
         for (_, part) in m.media() {
             let mime = part.mime_type();
-            if shown.is_none() && (mime.starts_with("image/") || mime.starts_with("video/")) {
+            // `picture::extension` refuses AVIF.
+            let is_avif = mime.to_ascii_lowercase().starts_with("image/avif");
+            let can_show = !is_avif && (mime.starts_with("image/") || mime.starts_with("video/"));
+            if shown.is_none() && can_show {
                 shown = Some(media(part));
             } else {
                 // Kourier cannot open these, but the user should know they exist.
@@ -226,6 +303,7 @@ impl From<&gm::Message> for Message {
             tmp_id,
             conversation_id: m.conversation_id.clone(),
             sender_id: m.sender_id.clone(),
+            sender_name: m.sender.as_ref().map(|s| s.display_name().to_owned()).unwrap_or_default(),
             body,
             timestamp: m.timestamp.as_micros(),
             delivery: delivery(m.status),
@@ -234,6 +312,8 @@ impl From<&gm::Message> for Message {
             is_deleted: m.is_deleted(),
             transport: m.transport,
             media: shown,
+            reactions: reactions(&m.reactions),
+            reply_to: m.reply_to.clone().filter(|id| !id.is_empty()),
         }
     }
 }
@@ -298,6 +378,37 @@ mod tests {
     }
 
     #[test]
+    fn our_reaction_replaces_the_one_before() {
+        let me = ["me".to_owned(), "me2".to_owned()];
+        let by = |emoji: &str, ids: &[&str]| Reaction {
+            emoji: emoji.into(),
+            by: ids.iter().map(|s| s.to_string()).collect(),
+            is_picture: false,
+        };
+        let mut list = vec![by("a", &["ann", "me2"]), by("b", &["me"])];
+        set_own_reaction(&mut list, &me, Some("c"));
+        assert_eq!(list, [by("a", &["ann"]), by("c", &["me"])]);
+        set_own_reaction(&mut list, &me, Some("a"));
+        assert_eq!(list, [by("a", &["ann", "me"])]);
+        set_own_reaction(&mut list, &me, None);
+        assert_eq!(list, [by("a", &["ann"])]);
+    }
+
+    #[test]
+    fn people_without_a_full_name_show_their_number() {
+        let person = gm::Participant { id: "1".into(), number: "+15550100".into(), ..Default::default() };
+        let c = gm::Conversation { participants: vec![person], ..Default::default() };
+        assert_eq!(Conversation::from(&c).others[0].name, "+15550100");
+    }
+
+    #[test]
+    fn colours_are_checked() {
+        assert_eq!(colour("ff8800"), "#ff8800");
+        assert_eq!(colour("#FF8800"), "#FF8800");
+        assert_eq!(colour("red\" onload"), "");
+    }
+
+    #[test]
     fn older_pages_stay_only_when_there_is_no_gap() {
         let list = |times: &[i64]| -> Vec<Message> {
             let at = |t: &i64| Message::from(&message(&t.to_string(), *t, MessageStatus::RECEIVED, vec![]));
@@ -342,6 +453,18 @@ mod tests {
         let m = Message::from(&message("1", 1, MessageStatus::RECEIVED, parts));
         assert_eq!(m.body, "hi\n[Attachment: b.pdf]");
         assert_eq!(m.media.unwrap().id, "full");
+    }
+
+    #[test]
+    fn avif_pictures_are_named_like_other_files() {
+        for (mime, name, body) in [
+            ("image/avif", "a.avif", "[Attachment: a.avif]"),
+            ("image/AVIF", "", "[Attachment: image/AVIF]"),
+        ] {
+            let m = Message::from(&message("1", 1, MessageStatus::RECEIVED, vec![file(mime, name)]));
+            assert_eq!(m.body, body);
+            assert!(m.media.is_none());
+        }
     }
 
     #[test]

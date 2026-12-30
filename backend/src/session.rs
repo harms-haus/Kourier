@@ -8,14 +8,17 @@ use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use gmessages_proto::{
-    self as gm, CancelToken, Client, Cursor, Event, Folder, LogoutReason, OutgoingMessage, SendResult,
+    self as gm, CancelToken, Client, Cursor, Event, Folder, LogoutReason, OutgoingMessage, ReactionOp,
+    SendResult,
 };
 use tokio::sync::{mpsc, watch};
 
 use crate::keyring::Keyring;
+use crate::link::{LinkPreview, Links};
 use crate::login::Login;
 use crate::media::{self, Cache};
 use crate::model::{AvatarId, Conversation, Media, Message, sort_newest_first};
+use crate::picture;
 use crate::signin::{self, SignInStage};
 use crate::slot::Slot;
 
@@ -63,6 +66,7 @@ pub struct Backend {
     runtime: tokio::runtime::Runtime,
     keyring: Keyring,
     cache: Cache,
+    links: Links,
     /// Held during a whole logout, so that a new login cannot mix with it.
     account: tokio::sync::Mutex<Option<Account>>,
     /// Held during a whole sign-in or logout, so that quitting can wait for it.
@@ -98,6 +102,7 @@ pub fn backend() -> &'static Backend {
             .expect("tokio runtime"),
         keyring: Keyring::default(),
         cache: Cache::default(),
+        links: Links::default(),
         account: tokio::sync::Mutex::new(None),
         account_work: tokio::sync::Mutex::new(()),
         sign_in_cancel: Mutex::new(CancelToken::new()),
@@ -189,6 +194,7 @@ impl Backend {
     /// Deletes everything kept about the account.
     async fn forget(&self) -> Result<(), String> {
         lock(&self.conversations).clear();
+        self.links.cancel_all();
         self.clear_cache();
         self.keyring
             .delete()
@@ -420,9 +426,16 @@ impl Backend {
         Ok((list, page.next))
     }
 
-    pub async fn send_text(&self, to: &str, body: String, tmp_id: String) -> Result<(), SendError> {
+    pub async fn send_text(
+        &self,
+        to: &str,
+        body: String,
+        reply_to: Option<String>,
+        tmp_id: String,
+    ) -> Result<(), SendError> {
         let client = self.client()?;
-        let message = OutgoingMessage::new(&self.known(&client, to).await?, body);
+        let mut message = OutgoingMessage::new(&self.known(&client, to).await?, body);
+        message.reply_to = reply_to;
         send(&client, message, tmp_id).await
     }
 
@@ -432,6 +445,7 @@ impl Backend {
         to: &str,
         file: &Path,
         caption: String,
+        reply_to: Option<String>,
         tmp_id: String,
         cancel: &CancelToken,
     ) -> Result<(), SendError> {
@@ -443,8 +457,28 @@ impl Backend {
             r = client.upload_media(&data, &name, media::mime_for(file)) => r.map_err(text)?,
         };
         drop(data);
-        let message = OutgoingMessage::new(&self.known(&client, to).await?, caption);
+        let mut message = OutgoingMessage::new(&self.known(&client, to).await?, caption);
+        message.reply_to = reply_to;
         send(&client, message.with_media(uploaded), tmp_id).await
+    }
+
+    /// Sets our reaction to a message, or removes it. `had` is the one before.
+    pub async fn react(
+        &self,
+        conversation: &str,
+        message: &str,
+        had: Option<String>,
+        emoji: Option<String>,
+    ) -> Result<(), String> {
+        let (emoji, op) = match (had, emoji) {
+            (None, Some(new)) => (new, ReactionOp::Add),
+            (Some(_), Some(new)) => (new, ReactionOp::Replace),
+            (Some(old), None) => (old, ReactionOp::Remove),
+            (None, None) => return Ok(()),
+        };
+        let client = self.client()?;
+        let sim = self.known(&client, conversation).await?.sim_selector();
+        client.react(message, &emoji, op, sim).await.map_err(text)
     }
 
     pub async fn mark_read(&self, conversation: &str, message: &str) -> Result<(), String> {
@@ -471,7 +505,7 @@ impl Backend {
         let known = if media.is_video() {
             &[media::video_extension(&media.mime)][..]
         } else {
-            &["png", "jpg", "gif", "webp", "heic", "avif"]
+            &["png", "jpg", "gif", "webp", "heic"]
         };
         let path = |extension: &str| self.cache.path("media", &media.id, extension);
         if let Some(found) = known.iter().map(|e| path(e)).find(|p| p.exists()) {
@@ -490,16 +524,29 @@ impl Backend {
         let extension = if media.is_video() {
             media::video_extension(&media.mime)
         } else {
-            media::picture_extension(&data).ok_or("not a picture Kourier can show")?
+            picture::extension(&data).ok_or("not a picture Kourier can show")?
         };
         let path = path(extension);
         self.cache.write(&path, &data).map_err(|e| format!("could not save: {e}"))?;
         Ok(path)
     }
 
+    /// The preview card for a link in a message. This contacts the site it leads to.
+    /// Call it before spawning a task, so that `stop_link_previews` reaches it from then on.
+    pub fn link_preview(
+        &self,
+        link: String,
+    ) -> impl Future<Output = Option<LinkPreview>> + Send + '_ {
+        self.links.preview(link, &self.cache)
+    }
+
+    pub fn stop_link_previews(&self) {
+        self.links.cancel_all();
+    }
+
     /// The small picture that came with a message, if any.
     pub fn preview(&self, media: &Media) -> Option<PathBuf> {
-        let extension = media::picture_extension(&media.inline_preview)?;
+        let extension = picture::extension(&media.inline_preview)?;
         let id = String::from_utf8_lossy(&media.inline_preview);
         let path = self.cache.path("preview", &id, extension);
         if !path.exists() {
@@ -553,7 +600,7 @@ impl Backend {
     }
 
     fn save_avatar(&self, id: &AvatarId, image: &[u8]) -> Option<PathBuf> {
-        let path = self.cache.path("avatar", &format!("{id:?}"), media::picture_extension(image)?);
+        let path = self.cache.path("avatar", &format!("{id:?}"), picture::extension(image)?);
         self.cache.write(&path, image).ok()?;
         Some(path)
     }

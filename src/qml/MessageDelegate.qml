@@ -27,6 +27,52 @@ Item {
     required property int media_height
 
     required property bool is_start_of_day
+    required property string sender_name
+    required property string sender_colour
+    required property bool shows_sender
+    required property string reactions
+    required property string reply_to
+    required property string reply_name
+    required property string reply_text
+    required property string link_url
+    required property string link_host
+    required property string link_title
+    required property string link_text
+    required property string link_image
+
+    signal quoteClicked(string id)
+
+    // Asked for only once the message is near the screen.
+    Component.onCompleted: root.messageListModel.request_link_preview(message_id)
+    onBodyChanged: root.messageListModel.request_link_preview(message_id)
+
+    Connections {
+        target: root.messageListModel
+        function onLink_previewsChanged() {
+            root.messageListModel.request_link_preview(messageDelegate.message_id)
+        }
+    }
+
+    // SMS has neither reactions nor replies, and a local message has no id to refer to.
+    readonly property bool canAnswer: transport_type === 4 && !is_local && !is_info
+
+    function react(emoji) {
+        root.messageListModel.react(messageDelegate.message_id, emoji)
+    }
+
+    function reply() {
+        const text = messageDelegate.body.length > 0 ? messageDelegate.body
+            : messageDelegate.isVideo ? "Video" : "Picture"
+        root.replyTo(messageDelegate.message_id, messageDelegate.sender_name, text)
+    }
+
+    ReactionPicker {
+        id: reactionPicker
+        parent: bubble
+        y: -height
+        x: messageDelegate.from_me ? bubble.width - width : 0
+        onPicked: emoji => messageDelegate.react(emoji)
+    }
 
     // Leaves room for the scroll bar.
     width: ListView.view ? ListView.view.width - Kirigami.Units.gridUnit : 0
@@ -91,6 +137,18 @@ Item {
             Layout.maximumWidth: parent.width * 0.8
         }
 
+        // Who wrote it, in groups
+        Controls.Label {
+            Layout.fillWidth: true
+            Layout.leftMargin: Kirigami.Units.gridUnit * 1.75 + Kirigami.Units.smallSpacing * 2
+            text: messageDelegate.sender_name
+            textFormat: Text.PlainText
+            color: Kirigami.Theme.disabledTextColor
+            font: Kirigami.Theme.smallFont
+            elide: Text.ElideRight
+            visible: messageDelegate.shows_sender && text.length > 0
+        }
+
         // Bubble row with avatar
         RowLayout {
             Layout.fillWidth: true
@@ -98,32 +156,18 @@ Item {
             spacing: Kirigami.Units.smallSpacing
             visible: !messageDelegate.is_info
 
-            // Avatar circle
-            Rectangle {
-                Layout.preferredWidth: Kirigami.Units.gridUnit * 1.5
-                Layout.preferredHeight: Kirigami.Units.gridUnit * 1.5
+            HoverHandler {
+                id: rowHover
+            }
+
+            Badge {
+                Layout.preferredWidth: Kirigami.Units.gridUnit * 1.75
+                Layout.preferredHeight: Kirigami.Units.gridUnit * 1.75
                 Layout.alignment: Qt.AlignBottom
-                radius: width / 2
-                color: messageDelegate.from_me
-                    ? Kirigami.Theme.highlightColor
-                    : Kirigami.Theme.disabledTextColor
-                clip: true
-
-                Image {
-                    anchors.fill: parent
-                    source: messageDelegate.avatar_url
-                    fillMode: Image.PreserveAspectCrop
-                    visible: !messageDelegate.from_me && messageDelegate.avatar_url.length > 0
-                }
-
-                Controls.Label {
-                    anchors.centerIn: parent
-                    text: messageDelegate.from_me ? "Me" : "?"
-                    color: "white"
-                    font.pixelSize: Math.round(parent.height * 0.45)
-                    font.bold: true
-                    visible: messageDelegate.from_me || messageDelegate.avatar_url.length === 0
-                }
+                visible: !messageDelegate.from_me
+                name: messageDelegate.sender_name
+                picture: messageDelegate.avatar_url
+                colour: messageDelegate.sender_colour
             }
 
             Rectangle {
@@ -164,8 +208,17 @@ Item {
                     anchors.margins: Kirigami.Units.gridUnit * 0.5
                     spacing: Kirigami.Units.smallSpacing
 
+                    QuoteBlock {
+                        Layout.fillWidth: true
+                        visible: messageDelegate.reply_to.length > 0
+                        name: messageDelegate.reply_name
+                        body: messageDelegate.reply_text
+                        textColor: bubbleText.color
+                        onClicked: messageDelegate.quoteClicked(messageDelegate.reply_to)
+                    }
+
                     // ── Image media ──
-                    Image {
+                    SafeImage {
                         id: mediaImage
                         // Calculate stable height from server-provided dimensions
                         readonly property real maxW: messageCol.width * 0.6
@@ -183,12 +236,8 @@ Item {
                             : -1
                         Layout.alignment: Qt.AlignHCenter
                         Layout.margins: 0
-                        fillMode: Image.PreserveAspectFit
                         source: messageDelegate.isVideo ? "" : messageDelegate.media_url
                         visible: messageDelegate.is_media && messageDelegate.media_url.length > 0 && !messageDelegate.isVideo
-                        sourceSize.width: 400
-                        sourceSize.height: 400
-                        asynchronous: true
 
                         MouseArea {
                             anchors.fill: parent
@@ -246,10 +295,10 @@ Item {
                             radius: Kirigami.Units.smallSpacing
                             clip: true
 
-                            Image {
+                            SafeImage {
                                 anchors.fill: parent
                                 source: messageDelegate.thumbnail_url
-                                fillMode: Image.PreserveAspectCrop
+                                crop: true
                                 visible: messageDelegate.thumbnail_url.length > 0
                             }
 
@@ -393,6 +442,21 @@ Item {
                             cursorShape: parent.hoveredLink.length > 0 ? Qt.PointingHandCursor : Qt.IBeamCursor
                         }
                     }
+
+                    LinkCard {
+                        Layout.fillWidth: true
+                        Layout.maximumWidth: Kirigami.Units.gridUnit * 20
+                        visible: root.messageListModel.link_previews && messageDelegate.link_url.length > 0
+                        title: messageDelegate.link_title
+                        body: messageDelegate.link_text
+                        host: messageDelegate.link_host
+                        image: messageDelegate.link_image
+                        onClicked: {
+                            if (TextTools.isWebAddress(messageDelegate.link_url)) {
+                                Qt.openUrlExternally(messageDelegate.link_url)
+                            }
+                        }
+                    }
                 }
 
                 TapHandler {
@@ -407,6 +471,20 @@ Item {
 
                 Controls.Menu {
                     id: messageContextMenu
+
+                    Controls.MenuItem {
+                        text: "Reply"
+                        icon.name: "mail-reply-sender"
+                        enabled: messageDelegate.canAnswer
+                        onTriggered: messageDelegate.reply()
+                    }
+
+                    Controls.MenuItem {
+                        text: "React…"
+                        icon.name: "smiley"
+                        enabled: messageDelegate.canAnswer
+                        onTriggered: reactionPicker.open()
+                    }
 
                     Controls.MenuItem {
                         text: "Copy text"
@@ -430,8 +508,40 @@ Item {
                 }
             }
 
+            // Shown while the pointer is on the message
+            Row {
+                Layout.alignment: Qt.AlignVCenter
+                opacity: rowHover.hovered || reactionPicker.visible ? 1 : 0
+                visible: messageDelegate.canAnswer
+
+                Controls.ToolButton {
+                    icon.name: "smiley"
+                    text: "React"
+                    display: Controls.AbstractButton.IconOnly
+                    onClicked: reactionPicker.open()
+                }
+                Controls.ToolButton {
+                    icon.name: "mail-reply-sender"
+                    text: "Reply"
+                    display: Controls.AbstractButton.IconOnly
+                    onClicked: messageDelegate.reply()
+                }
+            }
+
             // Fill remaining space to push bubble to the correct side
             Item { Layout.fillWidth: true }
+        }
+
+        ReactionRow {
+            Layout.alignment: messageDelegate.from_me ? Qt.AlignRight : Qt.AlignLeft
+            Layout.leftMargin: messageDelegate.from_me ? 0 : Kirigami.Units.gridUnit * 2.5
+            Layout.rightMargin: Kirigami.Units.largeSpacing
+            // Hangs on the bubble
+            Layout.topMargin: -Kirigami.Units.largeSpacing
+            reactions: messageDelegate.reactions
+            canReact: messageDelegate.canAnswer
+            onPicked: emoji => messageDelegate.react(emoji)
+            z: 1
         }
 
         // Status row (time + delivery icon)

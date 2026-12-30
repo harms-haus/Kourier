@@ -151,6 +151,7 @@ mod ffi {
         #[base = QAbstractListModel]
         #[qproperty(bool, loading)]
         #[qproperty(bool, loading_more)]
+        #[qproperty(bool, link_previews)]
         type MessageList = super::MessageListRust;
 
         #[cxx_override]
@@ -180,10 +181,27 @@ mod ffi {
         fn mark_latest_as_read(self: Pin<&mut MessageList>);
 
         #[qinvokable]
-        fn send_message(self: Pin<&mut MessageList>, text: &QString);
+        fn send_message(self: Pin<&mut MessageList>, text: &QString, reply_to: &QString);
 
         #[qinvokable]
-        fn send_media(self: Pin<&mut MessageList>, file_url: &QString, text: &QString) -> bool;
+        fn react(self: Pin<&mut MessageList>, message_id: &QString, emoji: &QString);
+
+        #[qinvokable]
+        fn request_link_preview(self: Pin<&mut MessageList>, message_id: &QString);
+
+        #[qinvokable]
+        fn stop_link_previews(self: Pin<&mut MessageList>);
+
+        #[qinvokable]
+        fn row_of(self: &MessageList, message_id: &QString) -> i32;
+
+        #[qinvokable]
+        fn send_media(
+            self: Pin<&mut MessageList>,
+            file_url: &QString,
+            text: &QString,
+            reply_to: &QString,
+        ) -> bool;
 
         #[qinvokable]
         fn send_typing(self: Pin<&mut MessageList>);

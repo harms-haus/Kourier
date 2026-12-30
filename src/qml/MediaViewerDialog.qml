@@ -52,6 +52,8 @@ Controls.Dialog {
             
             Image {
                 id: imageActual
+                // No sourceSize here: Qt then keeps its own memory limit.
+                asynchronous: true
                 source: mediaViewerDialog.isVideo ? "" : mediaViewerDialog.sourceUrl
                 fillMode: mediaViewerDialog.isActualSize ? Image.Pad : Image.PreserveAspectFit
                 width: mediaViewerDialog.isActualSize ? implicitWidth : imageFlickable.width

@@ -14,7 +14,10 @@ impl ffi::MessageList {
         backend().spawn(async move {
             while let Some(event) = events.recv().await {
                 let sent = match event {
-                    UiEvent::Connected => ui.queue(|list| list.refresh()),
+                    UiEvent::Connected => ui.queue(|mut list| {
+                        list.as_mut().refresh();
+                        list.fetch_people();
+                    }),
                     UiEvent::Message { message, .. } => {
                         ui.queue(move |list| list.received(*message))
                     }
@@ -28,6 +31,9 @@ impl ffi::MessageList {
     }
 
     fn received(mut self: Pin<&mut Self>, message: Message) {
+        if let Some(reported) = self.as_mut().rust_mut().reacting.get_mut(&message.id) {
+            *reported = true;
+        }
         if message.conversation_id != self.conversation {
             return self.received_elsewhere(message);
         }

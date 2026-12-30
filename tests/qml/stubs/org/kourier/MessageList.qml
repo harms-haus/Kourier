@@ -7,6 +7,9 @@ ListModel {
     property int markedRead: 0
     property int typed: 0
     property var sent: []
+    property var replies: []
+    property bool link_previews: true
+    property var requested: []
 
     signal thumbnail_ready(string file_url, string thumbnail_url)
     signal media_ready(string url, string mime_type)
@@ -17,11 +20,20 @@ ListModel {
     function load(id) {}
     function load_more() {}
     function mark_latest_as_read() { markedRead += 1 }
-    function send_message(text) { sent.push(text) }
+    function send_message(text, replyTo) {
+        sent.push(text)
+        replies.push(replyTo)
+    }
+    property var reacted: []
+    function react(id, emoji) { reacted.push(emoji) }
+    function stop_link_previews() {}
+    function row_of(id) { return -1 }
+    function request_link_preview(id) { requested.push(id) }
     property bool acceptFiles: true
-    function send_media(url, caption) {
+    function send_media(url, caption, replyTo) {
         if (acceptFiles) {
             sent.push(url + "|" + caption)
+            replies.push(replyTo)
         }
         return acceptFiles
     }

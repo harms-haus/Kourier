@@ -9,8 +9,8 @@ use kourier_backend::{backend, Cursor, News, UiEvent};
 use super::utils::{file_url, filter_items, format_human_timestamp};
 use crate::ffi::{self, QHash_i32_QByteArray, QModelIndex, QVariant};
 
-const ROLES: [&str; 7] =
-    ["name", "preview", "time", "avatar_url", "is_group_chat", "unread", "conversation_id"];
+const ROLES: [&str; 8] =
+    ["name", "preview", "time", "avatar_url", "is_group_chat", "unread", "conversation_id", "colour"];
 
 #[derive(Default)]
 pub struct ConversationListRust {
@@ -58,12 +58,17 @@ impl ffi::ConversationList {
             1 => QVariant::from(&QString::from(&c.preview)),
             2 => QVariant::from(&QString::from(&format_human_timestamp(c.last_activity))),
             3 => {
-                let url = c.others.first().and_then(|p| self.avatars.get(&p.avatar));
+                // One member's picture would stand for a whole group.
+                let url = c.others.first().filter(|_| !c.is_group).and_then(|p| self.avatars.get(&p.avatar));
                 QVariant::from(&url.cloned().unwrap_or_default())
             }
             4 => QVariant::from(&c.is_group),
             5 => QVariant::from(&c.unread),
             6 => QVariant::from(&QString::from(&c.id)),
+            7 => {
+                let person = c.others.first().filter(|p| !c.is_group && !p.colour.is_empty());
+                QVariant::from(&QString::from(person.map_or(&c.colour, |p| &p.colour)))
+            }
             _ => QVariant::default(),
         }
     }

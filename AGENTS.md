@@ -14,12 +14,14 @@ Layout
 - `backend`: login, keyring, connection, downloads. No Qt, so its tests run with plain `cargo test -p kourier-backend`.
 - `signin`: the Google sign-in window. It is a separate process because it uses GTK and WebKit.
 - `src/app_state`: thin Qt models on top of `backend`. `src/qml`: the interface.
-- QML tests: `/usr/lib/qt6/bin/qmltestrunner -platform offscreen -import tests/qml/stubs -input tests/qml`. `/usr/bin/qmltestrunner` is Qt 5 on Arch.
+- QML tests: `XDG_CONFIG_HOME=$(mktemp -d) /usr/lib/qt6/bin/qmltestrunner -platform offscreen -import tests/qml/stubs -input tests/qml`. `/usr/bin/qmltestrunner` is Qt 5 on Arch. Without the folder, the tests use your real `~/.config/kourierrc`.
 
 Security rules
 - A session holds Google cookies, which open the whole Google account. Never print one or write it outside the keyring. Never print message text.
 - Text from messages, names and servers is untrusted. Show it with `Text.PlainText`, or through `linkify` in `text.js`.
-- Fetch nothing because a message mentions it. Never run `ffmpeg` on a received file.
+- `backend/src/link.rs` is the only code that may fetch an address from a message. It blocks private addresses, other ports, cookies and large pages, and checks every redirect. Keep it that way, and show the host of the link itself, not one the page claims.
+- Show pictures from others only with `SafeImage.qml`. `Image` with a `sourceSize` can scale a tiny file up to gigabytes, and so does `Avatar` from Kirigami Addons.
+- Never run `ffmpeg` on a received file.
 
 Standards
 - Maintainable, readable, well-structured code
@@ -31,6 +33,7 @@ Standards
 Learnings
 - For CXX-Qt: keep at least one `#[cxx_qt::bridge]` in `src/lib.rs` and include only `src/lib.rs` in `build.rs` `.files(...)`; referencing `src/main.rs` can break the build with `no #[cxx::bridge] module found`
 - Qt's JavaScript engine lacks newer methods such as `String.matchAll`. Test QML scripts with `qmltestrunner`, not node.
+- Never start a test copy of the app while a login is in the keyring: it signs in with it and takes over from the running copy. `tests/qml/tst_main.qml` runs the real window on stand-in models.
 - `secret-tool store` cuts secrets off at 8192 bytes and still exits 0.
 
 File Structure & Refactoring Rules

@@ -14,10 +14,12 @@ use crate::ffi;
 const MAX_FILE: u64 = 100 << 20;
 
 impl ffi::MessageList {
-    fn outgoing(&self, body: &str) -> Message {
+    fn outgoing(&self, body: &str, reply_to: &QString) -> Message {
         let id = uuid::Uuid::new_v4().to_string();
         let now = chrono::Utc::now().timestamp_micros();
-        Message::outgoing(id, self.conversation.clone(), body.to_owned(), now)
+        let mut message = Message::outgoing(id, self.conversation.clone(), body.to_owned(), now);
+        message.reply_to = Some(reply_to.to_string()).filter(|id| !id.is_empty());
+        message
     }
 
     fn finish_send(mut self: Pin<&mut Self>, id: &str, result: Result<(), SendError>) {
@@ -35,23 +37,30 @@ impl ffi::MessageList {
         self.failed(&QString::from(&text));
     }
 
-    pub fn send_message(mut self: Pin<&mut Self>, text: &QString) {
+    /// `reply_to` is the id of the message to answer, or empty.
+    pub fn send_message(mut self: Pin<&mut Self>, text: &QString, reply_to: &QString) {
         let body = text.to_string().trim().to_owned();
         if body.is_empty() || self.conversation.is_empty() {
             return;
         }
-        let message = self.outgoing(&body);
+        let message = self.outgoing(&body, reply_to);
         let (id, to) = (message.id.clone(), message.conversation_id.clone());
+        let reply_to = message.reply_to.clone();
         self.as_mut().insert(0, message.into());
         let ui = self.qt_thread();
         backend().spawn(async move {
-            let result = backend().send_text(&to, body, id.clone()).await;
+            let result = backend().send_text(&to, body, reply_to, id.clone()).await;
             let _ = ui.queue(move |list| list.finish_send(&id, result));
         });
     }
 
     /// Returns false when the file cannot be sent at all.
-    pub fn send_media(mut self: Pin<&mut Self>, url: &QString, text: &QString) -> bool {
+    pub fn send_media(
+        mut self: Pin<&mut Self>,
+        url: &QString,
+        text: &QString,
+        reply_to: &QString,
+    ) -> bool {
         let Some(path) = local_path(url).filter(|_| !self.conversation.is_empty()) else {
             return false;
         };
@@ -69,7 +78,7 @@ impl ffi::MessageList {
         }
 
         let mime = media::mime_for(&path);
-        let mut message = self.outgoing(&caption);
+        let mut message = self.outgoing(&caption, reply_to);
         if mime == "application/octet-stream" {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             message.body = format!("{caption}\n[Attachment: {name}]").trim().to_owned();
@@ -77,6 +86,7 @@ impl ffi::MessageList {
             message.media = Some(Media::local(mime));
         }
         let (id, to) = (message.id.clone(), message.conversation_id.clone());
+        let reply_to = message.reply_to.clone();
         let mut item = Item::from(message);
         item.media_url = file_url(&path);
         item.media_state = MediaState::Ready;
@@ -89,7 +99,7 @@ impl ffi::MessageList {
         }
         let ui = self.qt_thread();
         backend().spawn(async move {
-            let result = backend().send_file(&to, &path, caption, id.clone(), &cancel).await;
+            let result = backend().send_file(&to, &path, caption, reply_to, id.clone(), &cancel).await;
             let _ = ui.queue(move |list| list.finish_send(&id, result));
         });
         true

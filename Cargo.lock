@@ -1868,6 +1868,7 @@ dependencies = [
  "cxx-qt-lib-extras",
  "dirs",
  "kourier-backend",
+ "serde_json",
  "tokio",
  "uuid",
 ]
@@ -1879,6 +1880,7 @@ dependencies = [
  "dirs",
  "gmessages-proto",
  "libc",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2",

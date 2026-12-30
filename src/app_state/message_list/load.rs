@@ -13,6 +13,7 @@ impl ffi::MessageList {
     pub fn load(mut self: Pin<&mut Self>, conversation: &QString) {
         let id = conversation.to_string();
         self.as_mut().stop_downloads();
+        self.as_mut().stop_link_previews();
         self.as_mut().begin_reset_model();
         let mut rust = self.as_mut().rust_mut();
         let previous = std::mem::replace(&mut rust.conversation, id.clone());
@@ -31,6 +32,9 @@ impl ffi::MessageList {
             rust.next = cached.next;
         }
         rust.avatars.clear();
+        rust.people.clear();
+        rust.own_ids.clear();
+        rust.is_group = false;
         self.as_mut().end_reset_model();
         self.as_mut().set_loading_more(false);
         if id.is_empty() {
@@ -40,7 +44,7 @@ impl ffi::MessageList {
         let empty = self.items.is_empty();
         self.as_mut().set_loading(empty);
         self.as_mut().refresh();
-        self.fetch_avatars();
+        self.fetch_people();
     }
 
     /// Fetches the newest messages of the open conversation again.
@@ -107,8 +111,10 @@ impl ffi::MessageList {
         match find(&self.items, &message.id, &message.tmp_id) {
             Some(row) if self.items[row].message == message => {}
             Some(row) => {
+                let id = message.id.clone();
                 self.as_mut().rust_mut().items[row].update(message);
-                self.row_changed(row);
+                self.as_mut().row_changed(row);
+                self.quotes_changed(&id);
             }
             None => {
                 let at = self.items.partition_point(|i| i.message.timestamp > message.timestamp);
@@ -148,6 +154,12 @@ impl ffi::MessageList {
 
     fn append(mut self: Pin<&mut Self>, mut page: Vec<Message>) {
         page.retain(|m| self.position(&m.id).is_none());
+        let quoting: Vec<usize> = (0..self.items.len())
+            .filter(|&row| {
+                let quoted = &self.items[row].message.reply_to;
+                quoted.as_ref().is_some_and(|id| page.iter().any(|m| m.id == *id))
+            })
+            .collect();
         if page.is_empty() {
             return;
         }
@@ -156,7 +168,11 @@ impl ffi::MessageList {
         self.as_mut().begin_insert_rows(&QModelIndex::default(), first, last);
         self.as_mut().rust_mut().items.extend(page.into_iter().map(Item::from));
         self.as_mut().end_insert_rows();
-        self.newer_neighbour_changed(first as usize);
+        self.as_mut().newer_neighbour_changed(first as usize);
+        // The messages they answer can be shown now.
+        for row in quoting {
+            self.as_mut().row_changed(row);
+        }
     }
 
     pub fn mark_latest_as_read(self: Pin<&mut Self>) {
@@ -170,14 +186,30 @@ impl ffi::MessageList {
         });
     }
 
-    fn fetch_avatars(self: Pin<&mut Self>) {
+    /// Fetches names first, then pictures.
+    pub(super) fn fetch_people(self: Pin<&mut Self>) {
         let id = self.conversation.clone();
+        if id.is_empty() {
+            return;
+        }
         let ui = self.qt_thread();
         backend().spawn(async move {
             let people = match backend().conversation(&id).await {
-                Ok(c) => c.others,
-                Err(e) => return eprintln!("avatars: {e}"),
+                Ok(c) => c,
+                Err(e) => return eprintln!("people: {e}"),
             };
+            let (is_group, own_ids, people) = (people.is_group, people.own_ids, people.others);
+            let (known, opened) = (people.clone(), id.clone());
+            let _ = ui.queue(move |mut list| {
+                if list.conversation != opened {
+                    return;
+                }
+                let mut rust = list.as_mut().rust_mut();
+                rust.is_group = is_group;
+                rust.own_ids = own_ids;
+                rust.people = known.into_iter().map(|p| (p.participant_id.clone(), p)).collect();
+                list.all_changed();
+            });
             let ids: Vec<_> = people.iter().map(|p| p.avatar.clone()).collect();
             let found = backend().avatars(&ids).await;
             let _ = ui.queue(move |mut list| {
@@ -188,12 +220,7 @@ impl ffi::MessageList {
                     Some((p.participant_id, file_url(found.get(&p.avatar)?)))
                 });
                 list.as_mut().rust_mut().avatars.extend(urls);
-                if !list.items.is_empty() {
-                    let last = list.items.len() as i32 - 1;
-                    let root = QModelIndex::default();
-                    let (first, last) = (list.index(0, 0, &root), list.index(last, 0, &root));
-                    list.data_changed(&first, &last);
-                }
+                list.all_changed();
             });
         });
     }

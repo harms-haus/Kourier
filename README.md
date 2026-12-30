@@ -55,7 +55,9 @@ cargo run
 
 You sign in to Google in a separate window, then tap an emoji on your phone to pair it. The login holds Google cookies, so Kourier keeps it only in your desktop keyring, under the name "Kourier login". If the keyring is missing or locked, the login lasts until Kourier closes.
 
-Pictures and videos are cached in `~/.cache/kourier/private`, which only your user can read. "Log out" unpairs the phone and deletes the login and the cache.
+A message with a link shows a preview card. Kourier fetches it from the linked site when the message is on screen, so that site sees your IP address. You can turn off "Link previews" in the menu.
+
+Pictures, videos and previews are cached in `~/.cache/kourier/private`, which only your user can read. "Log out" unpairs the phone and deletes the login and the cache.
 
 ## License
 

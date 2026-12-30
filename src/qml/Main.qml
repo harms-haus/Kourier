@@ -1,8 +1,8 @@
+import QtCore
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
-import org.kde.kirigamiaddons.delegates as Delegates
 import QtQuick.Dialogs
 import org.kourier
 import Qt.labs.platform as Platform
@@ -79,11 +79,28 @@ Kirigami.ApplicationWindow {
 
     readonly property AppState appState: AppState {}
     readonly property ConversationList conversationList: ConversationList {}
-    readonly property MessageList messageListModel: MessageList {}
+    readonly property MessageList messageListModel: MessageList {
+        link_previews: settings.linkPreviews
+        onLink_previewsChanged: {
+            if (!link_previews) {
+                stop_link_previews()
+            }
+        }
+    }
+
+    Settings {
+        id: settings
+        location: StandardPaths.writableLocation(StandardPaths.GenericConfigLocation) + "/kourierrc"
+        property bool linkPreviews: true
+    }
 
     property string selectedConversationId: ""
     property string selectedConversationName: ""
     property string outgoingText: ""
+    // The message being answered
+    property string replyId: ""
+    property string replyName: ""
+    property string replyText: ""
     // Unsent text by conversation id
     property var drafts: ({})
     property int statusVisibleIndex: -1
@@ -107,6 +124,7 @@ Kirigami.ApplicationWindow {
             stagedAttachments.clear()
             root.selectedConversationId = id
             root.userAtBottom = true
+            root.cancelReply()
             const draft = root.drafts[id] || ""
             typingDebounce.stop()
             if (draft.length > 0) {
@@ -133,15 +151,37 @@ Kirigami.ApplicationWindow {
         root.selectedConversationId = ""
         root.selectedConversationName = ""
         root.outgoingText = ""
+        root.cancelReply()
         root.drafts = {}
         stagedAttachments.clear()
         root.pendingConversationFilter = ""
         filterDebounce.stop()
+        root.messageListModel.clear()
     }
 
     // Kirigami shows notifications as rich text, and an error can quote a server.
     function notify(text, duration) {
         root.showPassiveNotification(text.replace(/</g, "\u2039"), duration)
+    }
+
+    function replyTo(id, name, text) {
+        root.replyId = id
+        root.replyName = name
+        root.replyText = text
+        root.replyStarted()
+    }
+    signal replyStarted()
+
+    function cancelReply() {
+        root.replyId = ""
+    }
+
+    // At most one typing notice every 5 seconds
+    function noteTyping(text) {
+        if (text.trim().length > 0 && !typingDebounce.running) {
+            root.messageListModel.send_typing()
+            typingDebounce.start()
+        }
     }
 
     // ── Helper: send current message ─────────────────────────────
@@ -158,18 +198,20 @@ Kirigami.ApplicationWindow {
             // Send each attachment individually; text goes with the last one
             while (stagedAttachments.count > 0) {
                 const caption = stagedAttachments.count === 1 ? body : "";
-                if (!root.messageListModel.send_media(stagedAttachments.get(0).fileUrl, caption)) {
+                if (!root.messageListModel.send_media(stagedAttachments.get(0).fileUrl, caption, root.replyId)) {
                     return; // Keep the rest and the text, so that nothing typed is lost.
                 }
+                root.cancelReply(); // Only the first one is the answer.
                 stagedAttachments.remove(0);
             }
             root.conversationList.update_preview(convoId, hasText ? "You: " + body : "You: Attachment");
         } else {
-            root.messageListModel.send_message(body);
+            root.messageListModel.send_message(body, root.replyId);
             root.conversationList.update_preview(convoId, "You: " + body);
         }
 
         root.outgoingText = "";
+        root.cancelReply();
         typingDebounce.stop();
     }
 
@@ -200,6 +242,16 @@ Kirigami.ApplicationWindow {
                     globalDrawer.close()
                     root.appState.activate()
                 }
+            }
+            Controls.CheckDelegate {
+                Layout.fillWidth: true
+                text: "Link previews"
+                icon.name: "link"
+                checked: settings.linkPreviews
+                onToggled: settings.linkPreviews = checked
+                Controls.ToolTip.text: "Kourier contacts each linked site when a message with a link is on screen."
+                Controls.ToolTip.visible: hovered
+                Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
             }
             Controls.ItemDelegate {
                 Layout.fillWidth: true
@@ -330,98 +382,10 @@ Kirigami.ApplicationWindow {
                         }
                     }
 
-                    delegate: Delegates.RoundedItemDelegate {
-                        id: conversationDelegate
-
-                        required property int index
-                        required property string name
-                        required property string preview
-                        required property string time
-                        required property string avatar_url
-                        required property bool is_group_chat
-                        required property bool unread
-                        required property string conversation_id
-
+                    delegate: ConversationItem {
                         width: conversationListView.width
-                        highlighted: conversationDelegate.conversation_id === root.selectedConversationId
-
-                        onClicked: {
-                            root.openConversation(conversationDelegate.conversation_id, conversationDelegate.name)
-                        }
-
-                        contentItem: RowLayout {
-                            spacing: Kirigami.Units.largeSpacing
-
-                            // Avatar (circular clip)
-                            Rectangle {
-                                Layout.preferredWidth: Kirigami.Units.gridUnit * 2.5
-                                Layout.preferredHeight: Kirigami.Units.gridUnit * 2.5
-                                radius: width / 2
-                                color: Kirigami.Theme.alternateBackgroundColor
-                                clip: true
-
-                                Image {
-                                    anchors.fill: parent
-                                    source: conversationDelegate.avatar_url
-                                    fillMode: Image.PreserveAspectCrop
-                                    visible: conversationDelegate.avatar_url.length > 0
-                                }
-                                Kirigami.Icon {
-                                    anchors.fill: parent
-                                    anchors.margins: Kirigami.Units.smallSpacing
-                                    source: conversationDelegate.is_group_chat ? "group" : "user-identity"
-                                    visible: conversationDelegate.avatar_url.length === 0
-                                }
-                            }
-
-                            // Name + preview + timestamp
-                            ColumnLayout {
-                                spacing: 0
-                                Layout.fillWidth: true
-
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: Kirigami.Units.smallSpacing
-
-                                    Controls.Label {
-                                        text: conversationDelegate.name
-                                        elide: Text.ElideRight
-                                        font.weight: conversationDelegate.unread ? Font.Bold : Font.Normal
-                                        textFormat: Text.PlainText
-                                        Layout.fillWidth: true
-                                    }
-
-                                    Controls.Label {
-                                        text: conversationDelegate.time
-                                        font: Kirigami.Theme.smallFont
-                                        color: conversationDelegate.unread
-                                            ? Kirigami.Theme.highlightColor
-                                            : Kirigami.Theme.disabledTextColor
-                                        textFormat: Text.PlainText
-                                        visible: conversationDelegate.time.length > 0
-                                    }
-                                }
-
-                                Controls.Label {
-                                    text: conversationDelegate.preview
-                                    elide: Text.ElideRight
-                                    font: Kirigami.Theme.smallFont
-                                    color: Kirigami.Theme.disabledTextColor
-                                    textFormat: Text.PlainText
-                                    Layout.fillWidth: true
-                                }
-                            }
-
-                            // Unread indicator dot
-                            Rectangle {
-                                Layout.preferredWidth: Kirigami.Units.smallSpacing * 2
-                                Layout.preferredHeight: Kirigami.Units.smallSpacing * 2
-                                Layout.alignment: Qt.AlignVCenter
-                                radius: width / 2
-                                color: Kirigami.Theme.highlightColor
-                                visible: conversationDelegate.unread
-                            }
-                        }
+                        highlighted: conversation_id === root.selectedConversationId
+                        onClicked: root.openConversation(conversation_id, name)
                     }
 
                     Kirigami.PlaceholderMessage {
@@ -506,6 +470,14 @@ Kirigami.ApplicationWindow {
                                 retryCount
                             )
                             scrollTimer.restart()
+                        }
+
+                        function showMessage(id) {
+                            const row = root.messageListModel.row_of(id)
+                            if (row >= 0) {
+                                positionViewAtIndex(row, ListView.Center)
+                                root.userAtBottom = atYEnd
+                            }
                         }
 
                         function maybeLoadMore() {
@@ -616,7 +588,9 @@ Kirigami.ApplicationWindow {
                             policy: Controls.ScrollBar.AsNeeded
                         }
 
-                        delegate: MessageDelegate {}
+                        delegate: MessageDelegate {
+                            onQuoteClicked: id => messageList.showMessage(id)
+                        }
                     }
 
                     // Loading indicator for older messages
@@ -664,148 +638,19 @@ Kirigami.ApplicationWindow {
                     visible: root.selectedConversationId.length > 0
                 }
 
-                // ── Staged attachments preview ──────────────────────
-                Flow {
+                Composer {
+                    id: composer
                     Layout.fillWidth: true
-                    Layout.leftMargin: Kirigami.Units.largeSpacing
-                    Layout.rightMargin: Kirigami.Units.largeSpacing
-                    Layout.topMargin: stagedAttachments.count > 0 ? Kirigami.Units.smallSpacing : 0
-                    spacing: Kirigami.Units.smallSpacing
-                    visible: stagedAttachments.count > 0 && root.selectedConversationId.length > 0
-
-                    Repeater {
-                        model: stagedAttachments
-
-                        Rectangle {
-                            id: thumbContainer
-                            required property int index
-                            required property string fileUrl
-                            required property string thumbUrl
-
-                            readonly property bool isVideoFile: {
-                                const lower = thumbContainer.fileUrl.toLowerCase()
-                                return lower.endsWith(".mp4") || lower.endsWith(".webm")
-                                    || lower.endsWith(".3gp") || lower.endsWith(".3g2")
-                            }
-
-                            width: Kirigami.Units.gridUnit * 5
-                            height: Kirigami.Units.gridUnit * 5
-                            radius: Kirigami.Units.smallSpacing
-                            color: Kirigami.Theme.alternateBackgroundColor
-                            clip: true
-
-                            // Image thumbnail
-                            Image {
-                                anchors.fill: parent
-                                source: thumbContainer.isVideoFile ? thumbContainer.thumbUrl : thumbContainer.fileUrl
-                                fillMode: Image.PreserveAspectCrop
-                                asynchronous: true
-                                sourceSize.width: Kirigami.Units.gridUnit * 5
-                                sourceSize.height: Kirigami.Units.gridUnit * 5
-                                visible: source.toString().length > 0
-                            }
-
-                            // Video play button overlay
-                            Item {
-                                anchors.fill: parent
-                                visible: thumbContainer.isVideoFile
-
-                                Rectangle {
-                                    anchors.fill: parent
-                                    color: Qt.rgba(0, 0, 0, 0.3)
-                                }
-
-                                Kirigami.Icon {
-                                    anchors.centerIn: parent
-                                    width: Kirigami.Units.iconSizes.medium
-                                    height: Kirigami.Units.iconSizes.medium
-                                    source: "media-playback-start"
-                                    color: "white"
-                                }
-                            }
-
-                            // Semi-transparent scrim behind the X
-                            Rectangle {
-                                anchors.top: parent.top
-                                anchors.right: parent.right
-                                width: Kirigami.Units.gridUnit * 1.5
-                                height: Kirigami.Units.gridUnit * 1.5
-                                radius: width / 2
-                                color: Qt.rgba(0, 0, 0, 0.55)
-
-                                Kirigami.Icon {
-                                    anchors.centerIn: parent
-                                    width: Kirigami.Units.iconSizes.small
-                                    height: Kirigami.Units.iconSizes.small
-                                    source: "dialog-close"
-                                    color: "white"
-                                }
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: stagedAttachments.remove(thumbContainer.index)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Send bar (multi-line TextArea)
-                RowLayout {
-                    Layout.fillWidth: true
-                    Layout.margins: Kirigami.Units.largeSpacing
-                    spacing: Kirigami.Units.largeSpacing
+                    Layout.fillHeight: false
+                    app: root
+                    attachments: stagedAttachments
                     visible: root.selectedConversationId.length > 0 && !root.messageListModel.loading
+                    onAttachRequested: attachmentDialog.open()
 
-                    Controls.RoundButton {
-                        icon.name: "list-add"
-                        Layout.alignment: Qt.AlignBottom
-                        onClicked: attachmentDialog.open()
-                        Controls.ToolTip.text: "Add media"
-                        Controls.ToolTip.visible: hovered
-                        Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
-                    }
-
-                    Controls.ScrollView {
-                        Layout.fillWidth: true
-                        Layout.maximumHeight: Kirigami.Units.gridUnit * 8
-
-                        Controls.TextArea {
-                            id: sendField
-                            placeholderText: stagedAttachments.count > 0
-                                ? "Add a caption…"
-                                : "Type a message…"
-                            wrapMode: TextEdit.Wrap
-                            text: root.outgoingText
-                            onTextChanged: {
-                                root.outgoingText = text
-                                // At most one typing notice every 5 seconds
-                                if (text.trim().length > 0 && !typingDebounce.running) {
-                                    root.messageListModel.send_typing()
-                                    typingDebounce.start()
-                                }
-                            }
-                            Keys.onReturnPressed: function(event) {
-                                if (event.modifiers & Qt.ShiftModifier) {
-                                    // Shift+Enter: insert newline
-                                    event.accepted = false
-                                } else {
-                                    // Enter: send message
-                                    event.accepted = true
-                                    root.doSendMessage()
-                                }
-                            }
-                        }
-                    }
-                    Controls.Button {
-                        icon.name: "document-send"
-                        text: "Send"
-                        Layout.alignment: Qt.AlignBottom
-                        enabled: root.outgoingText.trim().length > 0 || stagedAttachments.count > 0
-                        onClicked: {
-                            root.doSendMessage()
-                            sendField.forceActiveFocus()
+                    Connections {
+                        target: root
+                        function onReplyStarted() {
+                            composer.focusField()
                         }
                     }
                 }
@@ -899,7 +744,6 @@ Kirigami.ApplicationWindow {
                 root.pageStack.push(welcomeComponent)
                 root.closeConversation()
                 root.conversationList.clear()
-                root.messageListModel.clear()
             }
         }
 
