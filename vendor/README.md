@@ -17,3 +17,9 @@ Changes made here:
 - `examples/` and its dev dependencies are removed.
 
 Go back to the published crate once it has the token support and these fixes.
+
+## ext-idle-notify-v1.xml
+
+Unchanged from [wayland-protocols](https://gitlab.freedesktop.org/wayland/wayland-protocols),
+`staging/ext-idle-notify`, version 2 of the interface. Its license is MIT, in the file itself.
+`build.rs` generates code from it for `src/user_activity.cpp`.

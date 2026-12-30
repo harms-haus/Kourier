@@ -23,7 +23,8 @@ Kirigami.ApplicationWindow {
     }
 
     // Whether the user can see the open conversation. A narrow window shows one page.
-    readonly property bool viewingConversation: active && selectedConversationId.length > 0
+    // Nothing may be marked as read without this.
+    readonly property bool viewingConversation: active && !userActivity.away && selectedConversationId.length > 0
         && (pageStack.wideMode || pageStack.currentIndex === 1)
 
     onViewingConversationChanged: {
@@ -32,40 +33,19 @@ Kirigami.ApplicationWindow {
         }
     }
 
-    Platform.SystemTrayIcon {
-        id: trayIcon
-        visible: true
-        icon.source: "qrc:/svg/kourier.svg"
-        tooltip: "Kourier"
-
-        menu: Platform.Menu {
-            Platform.MenuItem {
-                text: root.visible ? "Hide Window" : "Show Window"
-                onTriggered: {
-                    root.visible = !root.visible
-                    if (root.visible) {
-                        root.requestActivate()
-                    }
-                }
-            }
-            Platform.MenuSeparator {}
-            Platform.MenuItem {
-                text: "Quit"
-                onTriggered: {
-                    root.actuallyQuit = true
-                    Qt.quit()
-                }
+    // Leaving the computer without closing the window must not hide new messages from the
+    // phone, which stays quiet about what was read here.
+    readonly property int awayAfterMs: 5 * 60 * 1000
+    readonly property UserActivity userActivity: UserActivity {
+        onAwayChanged: {
+            if (away) {
+                root.messageListModel.cancel_marking_read()
             }
         }
+    }
 
-        onActivated: function(reason) {
-            if (reason === Platform.SystemTrayIcon.Trigger) {
-                root.visible = !root.visible
-                if (root.visible) {
-                    root.requestActivate()
-                }
-            }
-        }
+    readonly property TrayIcon trayIcon: TrayIcon {
+        app: root
     }
 
     title: selectedConversationName.length > 0 ? selectedConversationName + " — Kourier" : "Kourier"
@@ -137,13 +117,15 @@ Kirigami.ApplicationWindow {
         root.statusVisibleIndex = -1
         root.lastMessageCount = 0
         root.messageListModel.load(id)
-        root.conversationList.mark_conversation_read(id)
 
         // Push the conversation page if not already shown
         if (root.pageStack.depth < 2) {
             root.pageStack.push(conversationPageComponent)
         }
         root.pageStack.currentIndex = 1
+        if (root.viewingConversation) {
+            root.conversationList.mark_conversation_read(id)
+        }
     }
 
     // After a logout. Nothing typed may reach the next account.
@@ -294,6 +276,7 @@ Kirigami.ApplicationWindow {
     Component.onCompleted: {
         conversationList.watch()
         messageListModel.watch()
+        userActivity.watch(root.awayAfterMs)
         appState.initialize()
     }
 

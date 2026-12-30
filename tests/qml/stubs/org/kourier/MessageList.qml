@@ -20,6 +20,8 @@ ListModel {
     function load(id) {}
     function load_more() {}
     function mark_latest_as_read() { markedRead += 1 }
+    property int cancelledMarking: 0
+    function cancel_marking_read() { cancelledMarking += 1 }
     function send_message(text, replyTo) {
         sent.push(text)
         replies.push(replyTo)

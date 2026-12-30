@@ -179,11 +179,23 @@ impl ffi::MessageList {
         let ids = self.items.iter().map(|i| (i.message.id.as_str(), i.message.delivery));
         let Some(message) = newest_known(ids).map(str::to_owned) else { return };
         let conversation = self.conversation.clone();
+        let cancel = self.marking_read.clone();
         backend().spawn(async move {
-            if let Err(e) = backend().mark_read(&conversation, &message).await {
-                eprintln!("mark read: {e}");
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => {}
+                result = backend().mark_read(&conversation, &message) => {
+                    if let Err(e) = result {
+                        eprintln!("mark read: {e}");
+                    }
+                }
             }
         });
+    }
+
+    /// Right after connecting, such a request can wait for some seconds.
+    pub fn cancel_marking_read(self: Pin<&mut Self>) {
+        std::mem::take(&mut self.rust_mut().marking_read).cancel();
     }
 
     /// Fetches names first, then pictures.

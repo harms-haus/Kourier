@@ -6,7 +6,7 @@ pkgdesc="An unofficial native KDE client for Google Messages"
 arch=('x86_64' 'aarch64')
 license=('AGPL-3.0-only')
 depends=('qt6-base' 'qt6-declarative' 'qt6-multimedia' 'kirigami' 'kirigami-addons' 'qqc2-desktop-style'
-         'libsecret' 'gtk3' 'webkit2gtk-4.1')
+         'wayland' 'libsecret' 'gtk3' 'webkit2gtk-4.1')
 optdepends=('ffmpeg: Video thumbnail generation')
 makedepends=('cargo' 'cmake' 'extra-cmake-modules')
 source=()

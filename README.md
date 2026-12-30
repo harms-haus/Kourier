@@ -20,6 +20,7 @@ An unofficial native KDE desktop client for Google Messages (SMS/RCS), built wit
 - CMake
 - KDE Extra CMake Modules (`extra-cmake-modules`)
 - Qt6 (`qt6-base`, `qt6-declarative`, `qt6-multimedia`)
+- Wayland (`wayland`): `libwayland-client` and `wayland-scanner`
 - KDE Kirigami (`kirigami`, `kirigami-addons`, `qqc2-desktop-style`)
 - WebKitGTK (`webkit2gtk-4.1`, `gtk3`): the Google sign-in window
 - libsecret (`libsecret`): its `secret-tool` keeps the login in your desktop keyring

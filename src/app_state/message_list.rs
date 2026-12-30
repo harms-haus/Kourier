@@ -153,6 +153,8 @@ pub struct MessageListRust {
     reacting: HashMap<String, bool>,
     /// Uploads that can still be stopped, by temporary id.
     uploads: HashMap<String, CancelToken>,
+    /// Stops requests to mark messages as read that are still on their way.
+    marking_read: CancelToken,
     /// Stops the automatic downloads of the conversation shown before.
     downloads: Option<CancelToken>,
 }

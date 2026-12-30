@@ -14,6 +14,7 @@ Layout
 - `backend`: login, keyring, connection, downloads. No Qt, so its tests run with plain `cargo test -p kourier-backend`.
 - `signin`: the Google sign-in window. It is a separate process because it uses GTK and WebKit.
 - `src/app_state`: thin Qt models on top of `backend`. `src/qml`: the interface.
+- `src/user_activity`: C++ type that tells when nobody has used the computer for a while. Nothing may be marked as read then.
 - QML tests: `XDG_CONFIG_HOME=$(mktemp -d) /usr/lib/qt6/bin/qmltestrunner -platform offscreen -import tests/qml/stubs -input tests/qml`. `/usr/bin/qmltestrunner` is Qt 5 on Arch. Without the folder, the tests use your real `~/.config/kourierrc`.
 
 Security rules

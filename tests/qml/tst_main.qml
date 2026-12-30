@@ -105,6 +105,54 @@ TestCase {
         compare(win.messageListModel.markedRead, before + 2)
     }
 
+    function arrive() {
+        win.messageListModel.message_arrived()
+        win.conversationList.new_text("a", "Ann", "lunch?")
+    }
+
+    // How often a message was marked as read here and on the phone, and how often announced
+    function counts() {
+        return [win.conversationList.read.length, win.messageListModel.markedRead, win.trayIcon.shown.length]
+    }
+
+    function compareSince(before, expected) {
+        compare(counts().map((n, i) => n - before[i]), expected)
+    }
+
+    function test_messages_stay_unread_while_the_user_is_away() {
+        compare(win.userActivity.watched, 5 * 60 * 1000)
+        win.requestActivate()
+        tryVerify(() => win.viewingConversation)
+        let before = counts()
+        arrive()
+        compareSince(before, [1, 1, 0])
+
+        win.userActivity.away = true
+        compare(win.messageListModel.cancelledMarking, 1)
+        before = counts()
+        arrive()
+        win.openConversation("a", "Ann")
+        compareSince(before, [0, 0, 1])
+
+        win.userActivity.away = false
+        compareSince(before, [1, 1, 1])
+    }
+
+    function test_coming_back_to_another_window_leaves_messages_unread() {
+        win.requestActivate()
+        tryVerify(() => win.viewingConversation)
+        win.userActivity.away = true
+        const before = counts()
+        arrive()
+        other.requestActivate()
+        tryVerify(() => !win.active)
+        win.userActivity.away = false
+        compareSince(before, [0, 0, 1])
+        win.requestActivate()
+        tryVerify(() => win.active)
+        compareSince(before, [1, 1, 1])
+    }
+
     function test_another_conversation_starts_at_the_bottom() {
         win.userAtBottom = false
         win.openConversation("b", "Bob")

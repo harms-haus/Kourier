@@ -10,6 +10,8 @@ include(ECMUninstallTarget)
 include(ECMFindQmlModule)
 ecm_find_qmlmodule(org.kde.kirigami REQUIRED)
 find_package(KF6 REQUIRED COMPONENTS QQC2DesktopStyle)
+find_package(Qt6 REQUIRED COMPONENTS WaylandClient)
+find_package(WaylandScanner REQUIRED)
 
 add_custom_target(kourier
     ALL

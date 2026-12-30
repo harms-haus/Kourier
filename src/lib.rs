@@ -181,6 +181,9 @@ mod ffi {
         fn mark_latest_as_read(self: Pin<&mut MessageList>);
 
         #[qinvokable]
+        fn cancel_marking_read(self: Pin<&mut MessageList>);
+
+        #[qinvokable]
         fn send_message(self: Pin<&mut MessageList>, text: &QString, reply_to: &QString);
 
         #[qinvokable]
