@@ -11,15 +11,15 @@ SteadyPopup {
     property bool _staysOpen: false
 
     // Calls `picked(emoji)`, which notes the emoji as used. With `staysOpen`, for each emoji until the user closes it.
+    // Opens at `over`, a part of the window, or else above or below the anchor.
     function choose(anchor, picked, options) {
         _picked = picked
         popup.anchor = anchor
         _staysOpen = options.staysOpen === true
         picker.canEditBar = options.canEditBar === true
-        const at = anchor.mapToItem(parent, 0, 0)
-        const above = at.y - height
-        x = at.x + (options.alignRight === true ? anchor.width - width : 0)
-        y = above >= 0 ? above : at.y + anchor.height
+        const at = options.over || anchor.mapToItem(parent, 0, 0, anchor.width, anchor.height)
+        x = options.alignRight === true ? at.right - width : at.left
+        y = options.over ? at.top + (at.height - height) / 2 : at.top >= height ? at.top - height : at.bottom
         open()
     }
 

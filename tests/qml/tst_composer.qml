@@ -160,7 +160,7 @@ TestCase {
             wait(100)
             mouseClick(button("Emoji"))
         }
-        wait(Application.styleHints.mouseDoubleClickInterval + 100)
+        wait(Application.styleHints.mouseDoubleClickInterval + 200)
         verify(emoji().activeFocus)
         for (const letter of "crab") {
             keyClick(letter)

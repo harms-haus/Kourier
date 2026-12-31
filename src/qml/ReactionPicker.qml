@@ -20,32 +20,34 @@ SteadyPopup {
 
     signal picked(string messageId, string emoji)
 
-    // `button` is what the user clicked. The bar never covers it, because the second click of a
-    // double click would choose an emoji.
-    function showFor(messageId, bubble, alignRight, button) {
+    // `item` is what the user clicked, and `spot` the part of it to open beside. The bar never covers
+    // the spot, because the second click of a double click would choose an emoji.
+    function showFor(messageId, bubble, alignRight, item, spot) {
         close()
         this.messageId = messageId
         this.alignRight = alignRight
         list = fullPicker.store.split(fullPicker.store.bar)
         anchor = bubble
-        place(button)
+        place(item.mapToItem(parent, spot))
         open()
     }
 
-    // Above the message, below it, or else on the side of the button with more room.
-    function place(button) {
-        const area = parent
-        const message = anchor.mapToItem(area, 0, 0, anchor.width, anchor.height)
-        const clicked = button.mapToItem(area, 0, 0, button.width, button.height)
-        const bottom = area.height - margins
-        const above = clicked.top - margins
-        const below = bottom - clicked.bottom
-        maxHeight = Math.min(area.height / 2, Math.max(above, below)) - topPadding - bottomPadding
-        const free = top => top >= margins && top + height <= bottom
-            && (top + height <= clicked.top || top >= clicked.bottom)
-        const best = [message.top - height, message.bottom].find(free)
-        y = best !== undefined ? best : above > below ? clicked.top - height : clicked.bottom
-        x = alignRight ? message.right - width : message.left
+    // Beside the spot, away from the message. Above or below it where the window is too narrow.
+    function place(spot) {
+        const within = (at, size, room) => Math.max(margins, Math.min(at, room - margins - size))
+        const above = spot.top - margins
+        const below = parent.height - margins - spot.bottom
+        const half = parent.height / 2
+        maxHeight = half - topPadding - bottomPadding
+        const beside = alignRight ? spot.left - width : spot.right
+        if (beside === within(beside, width, parent.width)) {
+            x = beside
+            y = within(spot.top + (spot.height - height) / 2, height, parent.height)
+            return
+        }
+        maxHeight = Math.min(half, Math.max(above, below)) - topPadding - bottomPadding
+        x = within(alignRight ? spot.right - width : spot.left, width, parent.width)
+        y = above > below ? spot.top - height : spot.bottom
     }
 
     parent: Controls.Overlay.overlay
@@ -154,7 +156,9 @@ SteadyPopup {
         if (_wantsMore && anchor) {
             _wantsMore = false
             const id = messageId
-            fullPicker.choose(anchor, emoji => picked(id, emoji), { canEditBar: true, alignRight: alignRight })
+            fullPicker.choose(anchor, emoji => picked(id, emoji), {
+                canEditBar: true, alignRight: alignRight, over: Qt.rect(x, y, width, height)
+            })
         }
     }
 }

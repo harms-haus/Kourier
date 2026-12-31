@@ -66,8 +66,8 @@ Item {
         root.replyTo(messageDelegate.message_id, messageDelegate.sender_name, text)
     }
 
-    function chooseReaction(button) {
-        root.reactionBar.showFor(messageDelegate.message_id, bubble, messageDelegate.from_me, button)
+    function chooseReaction(item, spot) {
+        root.reactionBar.showFor(messageDelegate.message_id, bubble, messageDelegate.from_me, item, spot)
     }
 
     // Leaves room for the scroll bar.
@@ -480,7 +480,12 @@ Item {
                         text: "React…"
                         icon.name: "smiley"
                         enabled: messageDelegate.canAnswer
-                        onTriggered: messageDelegate.chooseReaction(reactEntry)
+                        onTriggered: {
+                            // Beside the pointer, with room for a hand that is not quite steady
+                            const near = Application.styleHints.startDragDistance
+                            messageDelegate.chooseReaction(reactEntry,
+                                Qt.rect(reactEntry.pressX - near, reactEntry.pressY - near, near * 2, near * 2))
+                        }
                     }
 
                     Controls.MenuItem {
@@ -516,7 +521,7 @@ Item {
                     icon.name: "smiley"
                     text: "React"
                     display: Controls.AbstractButton.IconOnly
-                    onClicked: messageDelegate.chooseReaction(reactButton)
+                    onClicked: messageDelegate.chooseReaction(reactButton, Qt.rect(0, 0, width, height))
                 }
                 Controls.ToolButton {
                     icon.name: "mail-reply-sender"

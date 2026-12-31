@@ -34,16 +34,16 @@ TestCase {
     }
 
     // Every other one is ours.
-    function addMessages(ids, body) {
+    function addMessages(ids, extra) {
         for (const id of ids) {
-            win.messageListModel.append({
-                message_id: id, body: body || "Message " + id, from_me: Number(id) % 2 === 1, sender_name: "Ann", sender_colour: "",
+            win.messageListModel.append(Object.assign({
+                message_id: id, body: "Message " + id, from_me: Number(id) % 2 === 1, sender_name: "Ann", sender_colour: "",
                 avatar_url: "", shows_sender: false, is_media: false, is_info: false, is_local: false,
                 is_start_of_day: false, media_url: "", media_state: "ready", thumbnail_url: "", mime_type: "",
                 media_width: 0, media_height: 0, transport_type: 4, section_date: "Today", time: "12:04",
                 status: "received", reply_to: "", reply_name: "", reply_text: "", link_url: "", link_host: "",
                 link_title: "", link_text: "", link_image: "", reactions: ""
-            })
+            }, extra))
         }
     }
 
@@ -88,7 +88,7 @@ TestCase {
 
     // Past the moment in which clicks do not count
     function settle() {
-        wait(Application.styleHints.mouseDoubleClickInterval + 100)
+        wait(Application.styleHints.mouseDoubleClickInterval + 200)
     }
 
     function test_typing_works_after_the_plus() {
@@ -172,26 +172,42 @@ TestCase {
         compare(win.messageListModel.reacted, ["🦀"])
     }
 
+    function bounds(item) {
+        return item.mapToItem(overlay(), 0, 0, item.width, item.height)
+    }
+
+    // The bar with its frame
+    function outline(bar) {
+        return bounds(bar.contentItem.parent)
+    }
+
+    // How far apart two areas are. 0 when they touch, negative when they overlap.
+    function gap(a, b) {
+        return Math.max(a.left - b.right, b.left - a.right, a.top - b.bottom, b.top - a.bottom)
+    }
+
     // With a real click on the button or on the entry in the menu, and one more on the same spot
     function doubleClickReact(message, menu) {
         const button = find(message, item => item.text === "React")
         let target = button
         if (menu) {
-            // The visible part of a long one is at the height of the button.
-            const text = find(message, item => item.selectByMouse === true && item.width > 0)
-            const y = button.mapToItem(text, 0, button.height / 2).y
-            mouseClick(text, text.width / 2, Math.max(2, Math.min(text.height - 2, y)), Qt.RightButton)
+            // The visible part of a tall message is at the height of the button.
+            const bubble = Array.from(button.parent.parent.children).find(item => item.border !== undefined)
+            const y = button.mapToItem(bubble, 0, button.height / 2).y
+            mouseClick(bubble, bubble.width / 2, y, Qt.RightButton)
             tryVerify(() => target = find(overlay(), item => item.text === "React…"))
             wait(250)
         }
-        const at = target.mapToItem(overlay(), 0, 0, target.width, target.height)
-        const spot = Qt.point(at.x + at.width / 2, at.y + at.height / 2)
+        const at = bounds(target)
+        const spot = Qt.point(Math.round(at.left + at.width / 2), Math.round(at.top + at.height / 2))
         mouseClick(overlay(), spot.x, spot.y)
         const bar = win.reactionBar
         verify(bar.visible)
-        const content = bar.contentItem.mapToItem(overlay(), 0, 0, bar.contentItem.width, bar.contentItem.height)
-        verify(content.top >= 0 && content.bottom <= overlay().height, "inside the window")
-        verify(content.bottom <= at.top || content.top >= at.bottom, "beside the button")
+        const shown = outline(bar)
+        verify(shown.left >= 0 && shown.right <= overlay().width && shown.top >= 0 && shown.bottom <= overlay().height, "inside the window")
+        const near = Application.styleHints.startDragDistance
+        const distance = gap(shown, menu ? Qt.rect(spot.x, spot.y, 0, 0) : at)
+        verify(menu ? distance > 0 && distance <= near + 1 : Math.abs(distance) < 1, "touches what was clicked: " + distance)
         wait(150)
         mouseClick(overlay(), spot.x, spot.y)
         wait(50)
@@ -199,11 +215,19 @@ TestCase {
     }
 
     function test_a_double_click_on_react_sends_nothing_data() {
+        const bodies = {
+            short: { body: "Hi" },
+            long: { body: "A long message.\n".repeat(12) },
+            link: { body: "https://example.org/", link_url: "https://example.org/", link_host: "example.org", link_title: "A page",
+                link_text: "What it says about itself", link_image: String(Qt.resolvedUrl("files/large.png")) },
+            photo: { body: "", is_media: true, media_url: String(Qt.resolvedUrl("files/large.png")), mime_type: "image/png",
+                media_width: 900, media_height: 1200 }
+        }
         const data = []
-        for (const height of [630, 360]) {
+        for (const size of [[760, 630], [760, 360], [0, 360]]) {
             for (const menu of [false, true]) {
-                for (const body of ["Hi", "A long message.\n".repeat(12)]) {
-                    data.push({ tag: `${height}, ${menu ? "menu" : "button"}, ${body.length > 9 ? "long" : "short"}`, height: height, menu: menu, body: body })
+                for (const kind in bodies) {
+                    data.push({ tag: `${size.join("x")}, ${menu ? "menu" : "button"}, ${kind}`, size: size, menu: menu, message: bodies[kind] })
                 }
             }
         }
@@ -211,23 +235,24 @@ TestCase {
     }
 
     function test_a_double_click_on_react_sends_nothing(data) {
-        win.width = 760
-        win.height = data.height
+        win.width = data.size[0] || win.minimumWidth
+        win.height = data.size[1]
         win.messageListModel.clear()
-        addMessages(Array.from({ length: 16 }, (_, i) => String(i)), data.body)
+        addMessages(Array.from({ length: 16 }, (_, i) => String(i)), data.message)
         waitForRendering(win.contentItem)
         const area = find(win.pageStack, item => item.indexAt !== undefined && item.model === win.messageListModel)
+        const visibleOnes = () => Array.from({ length: 16 }, (_, i) => find(area, item => item.message_id === String(i)))
+            .filter(message => {
+                const button = message && find(message, item => item.text === "React")
+                const y = button ? button.mapToItem(area, 0, button.height / 2).y : -1
+                return y > 0 && y < area.height
+            })
+        tryVerify(() => visibleOnes().length > 0)
         for (const count of [7, 16, 24, 40, 64]) {
             store.bar = [].concat(...Emoji.groups().map(g => g.emoji)).slice(0, count).map(e => e.emoji).join(" ")
-            const shown = Array.from({ length: 16 }, (_, i) => find(area, item => item.message_id === String(i)))
-                .filter(message => {
-                    const button = message && find(message, item => item.text === "React")
-                    const y = button ? button.mapToItem(area, 0, button.height / 2).y : -1
-                    return y > 0 && y < area.height
-                })
+            const shown = visibleOnes()
             const last = shown.length - 1
-            verify(last >= 0)
-            const tried = data.menu ? [shown[0], shown[last >> 1], shown[last]] : shown
+            const tried = data.menu ? new Set([shown[0], shown[last >> 1], shown[last]]) : shown
             for (const message of tried) {
                 const where = `${count} emoji, message ${message.message_id}`
                 verify(doubleClickReact(message, data.menu), where + ": stays open")
@@ -236,6 +261,29 @@ TestCase {
                 tryVerify(() => !win.reactionBar.visible)
             }
         }
+    }
+
+    // To the right of the button for what we received, to the left for what we sent, at its height
+    function test_the_bar_opens_beside_the_button_data() {
+        return [{ tag: "received", id: "0" }, { tag: "sent", id: "1" }]
+    }
+
+    function test_the_bar_opens_beside_the_button(data) {
+        win.width = 1100
+        win.messageListModel.clear()
+        addMessages([data.id], { body: "", is_media: true, media_url: String(Qt.resolvedUrl("files/large.png")), mime_type: "image/png",
+            media_width: 900, media_height: 1200 })
+        tryVerify(() => find(win.pageStack, item => item.message_id === data.id))
+        waitForRendering(win.contentItem)
+        const bar = openBar(data.id)
+        const button = bounds(find(win.pageStack, item => item.text === "React"))
+        const shown = outline(bar)
+        verify(Math.abs(data.id === "1" ? shown.right - button.left : shown.left - button.right) < 1)
+        verify(Math.abs(shown.top + shown.height / 2 - button.top - button.height / 2) <= 1)
+        mouseClick(named("More emoji"))
+        tryVerify(() => search())
+        const picker = outline(win.reactionBar.fullPicker)
+        verify(gap(picker, shown) < 0, "the full list opens over the bar")
     }
 
     function test_a_removed_message_closes_its_picker() {

@@ -22,6 +22,6 @@ Controls.Popup {
 
     Timer {
         id: timer
-        interval: Application.styleHints.mouseDoubleClickInterval
+        interval: Application.styleHints.mouseDoubleClickInterval + 100
     }
 }
