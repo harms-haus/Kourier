@@ -36,6 +36,11 @@ impl Cache {
         (Cache { dir: dir.clone() }, dir)
     }
 
+    #[cfg(test)]
+    pub(crate) fn at(dir: &Path) -> Cache {
+        Cache { dir: dir.into() }
+    }
+
     /// The file for an id. Ids come from the network, so only their hash is in the name.
     pub fn path(&self, kind: &str, id: &str, extension: &str) -> PathBuf {
         let hash: String = Sha256::digest(format!("{kind}\0{id}"))
@@ -43,6 +48,11 @@ impl Cache {
             .map(|b| format!("{b:02x}"))
             .collect();
         self.dir.join(format!("{hash}.{extension}"))
+    }
+
+    /// A folder inside this one, which can be cleared alone.
+    pub(crate) fn folder(&self, name: &str) -> Cache {
+        Cache { dir: self.dir.join(name) }
     }
 
     fn create_dir(&self) -> io::Result<()> {
@@ -70,6 +80,25 @@ impl Cache {
         }
     }
 
+    /// Clears all but one folder.
+    pub(crate) fn clear_except(&self, folder: &str) -> io::Result<()> {
+        let entries = match fs::read_dir(&self.dir) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            entries => entries?,
+        };
+        for entry in entries {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                if entry.file_name() != folder {
+                    fs::remove_dir_all(entry.path())?;
+                }
+            } else {
+                fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(())
+    }
+
     /// Removes old files, then the oldest ones until the rest fits.
     pub fn trim(&self) {
         self.trim_to(CACHE_LIMIT, SystemTime::now() - MAX_AGE);
@@ -80,7 +109,7 @@ impl Cache {
         let mut files: Vec<_> = entries
             .filter_map(|e| {
                 let e = e.ok()?;
-                let meta = e.metadata().ok()?;
+                let meta = e.metadata().ok().filter(|meta| meta.is_file())?;
                 Some((meta.modified().ok()?, meta.len(), e.path()))
             })
             .collect();

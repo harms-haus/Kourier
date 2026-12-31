@@ -10,6 +10,8 @@ An unofficial native KDE desktop client for Google Messages (SMS/RCS), built wit
 - **Branding**: Modern and clean design with the custom Kourier identity.
 - **Real-time Sync**: Features real-time background long-polling updates for incoming messages and conversation state.
 - **Media Viewer**: Full-screen viewing of image attachments (supports "fit to window" and "actual-size" modes) with local caching.
+- **Emoji**: Reactions with any emoji, a reaction bar you can change, and a search by keyword.
+- **GIFs**: A GIF search in the composer, with your own KLIPY key.
 - **Message Management**: Support for deleting messages and viewing detailed read receipts or status indicators (sending, sent, received, read).
 - **System Integration**: Background daemon support (`--background` flag), providing system-tray persistence and native desktop notifications for incoming texts.
 
@@ -59,6 +61,8 @@ You sign in to Google in a separate window, then tap an emoji on your phone to p
 A message with a link shows a preview card. Kourier fetches it from the linked site when the message is on screen, so that site sees your IP address. You can turn off "Link previews" in the menu.
 
 Pictures, videos and previews are cached in `~/.cache/kourier/private`, which only your user can read. "Log out" unpairs the phone and deletes the login and the cache.
+
+The GIF search uses [KLIPY](https://klipy.com) with a free key of your own. Sign up at [partner.klipy.com](https://partner.klipy.com/), create a platform under API Keys, and copy its key. In Kourier, press "+" next to the message, then GIF, and enter it there. Kourier keeps the key in your desktop keyring under the name "Kourier KLIPY key", and "Log out" leaves it alone. KLIPY gets what you type in the GIF search and your IP address, and nothing before you search.
 
 ## License
 

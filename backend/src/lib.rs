@@ -3,6 +3,7 @@
 //! The Qt models only see the types of [`model`]. Nothing here may print a session, a
 //! cookie or message text.
 
+mod gif;
 mod keyring;
 mod link;
 mod login;
@@ -16,6 +17,7 @@ mod signin;
 mod slot;
 
 pub use gmessages_proto::{CancelToken, Cursor};
+pub use gif::{Gif, GifError, GifPage, Gifs};
 pub use link::{LinkPreview, first_link};
 pub use news::News;
 pub use session::{Backend, SendError, UiEvent, backend};

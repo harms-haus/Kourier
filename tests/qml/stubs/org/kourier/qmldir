@@ -3,3 +3,4 @@ AppState 1.0 AppState.qml
 ConversationList 1.0 ConversationList.qml
 MessageList 1.0 MessageList.qml
 UserActivity 1.0 UserActivity.qml
+GifSearch 1.0 GifSearch.qml

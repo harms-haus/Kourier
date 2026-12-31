@@ -1,4 +1,6 @@
-//! Judges pictures by their first bytes, before Qt decodes them.
+//! Judges pictures before Qt decodes them.
+
+pub mod gif;
 
 /// Refuses files that Qt could need a lot of memory for. Qt reads the size by itself and may
 /// disagree with us, so the QML has its own protection in `SafeImage.qml`.
@@ -12,7 +14,7 @@ pub fn extension(data: &[u8]) -> Option<&'static str> {
     let (extension, size) = match data {
         [0x89, b'P', b'N', b'G', ..] => ("png", png_size(data)),
         [0xff, 0xd8, 0xff, ..] => ("jpg", jpeg(data)),
-        [b'G', b'I', b'F', b'8', ..] => ("gif", Some((le(data, 6, 2)?, le(data, 8, 2)?))),
+        [b'G', b'I', b'F', b'8', ..] => ("gif", gif::size(data)),
         [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => ("webp", webp(data)),
         _ if [b"ftypheic", b"ftypheix", b"ftypmif1"].iter().any(|b| *b == brand) => ("heic", heif(data)),
         _ => return None,

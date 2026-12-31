@@ -6,12 +6,12 @@
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use gmessages_proto::CancelToken;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
-use reqwest::{Client, Url, header, redirect};
+use reqwest::{Client, ClientBuilder, Response, Url, header, redirect};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
 
@@ -19,7 +19,7 @@ use crate::media::Cache;
 use crate::{page, picture};
 
 const PAGE_LIMIT: usize = 512 << 10;
-const IMAGE_LIMIT: usize = 5 << 20;
+pub(crate) const IMAGE_LIMIT: usize = 5 << 20;
 const REDIRECTS: usize = 5;
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// Pages fetched at the same time.
@@ -101,6 +101,35 @@ fn is_allowed(url: &Url) -> bool {
         && url.password().is_none()
 }
 
+/// A client without cookies, proxies or automatic redirects.
+fn client(builder: ClientBuilder) -> Client {
+    builder
+        // Each hop has to be checked.
+        .redirect(redirect::Policy::none())
+        // A proxy would do the lookups itself.
+        .no_proxy()
+        .timeout(TIMEOUT)
+        .user_agent("Mozilla/5.0 (compatible; LinkPreview/1.0)")
+        .build()
+        .expect("HTTP client")
+}
+
+/// The same client, for public addresses only.
+pub(crate) fn public_client() -> Client {
+    client(Client::builder().dns_resolver(Arc::new(PublicOnly)))
+}
+
+/// The first `limit` bytes of a reply.
+pub(crate) async fn read(reply: &mut Response, limit: usize) -> reqwest::Result<Vec<u8>> {
+    let mut data = Vec::new();
+    while data.len() < limit {
+        let Some(chunk) = reply.chunk().await? else { break };
+        data.extend_from_slice(&chunk);
+    }
+    data.truncate(limit);
+    Ok(data)
+}
+
 /// Looks up names and drops private addresses, so a name cannot point into the home network.
 struct PublicOnly;
 
@@ -128,22 +157,12 @@ pub struct Links {
 
 impl Default for Links {
     fn default() -> Self {
-        let client = Client::builder().dns_resolver(std::sync::Arc::new(PublicOnly));
-        Links::new(client, is_allowed)
+        Links::new(public_client(), is_allowed)
     }
 }
 
 impl Links {
-    fn new(client: reqwest::ClientBuilder, allowed: fn(&Url) -> bool) -> Self {
-        let client = client
-            // Each hop is checked in `get`.
-            .redirect(redirect::Policy::none())
-            // A proxy would do the lookups itself.
-            .no_proxy()
-            .timeout(TIMEOUT)
-            .user_agent("Mozilla/5.0 (compatible; LinkPreview/1.0)")
-            .build()
-            .expect("HTTP client");
+    fn new(client: Client, allowed: fn(&Url) -> bool) -> Self {
         Links { client, allowed, slots: Semaphore::new(PARALLEL), cancel: Mutex::new(CancelToken::new()) }
     }
 
@@ -239,13 +258,7 @@ impl Links {
             if !reply.status().is_success() || !header(header::CONTENT_TYPE)?.starts_with(kind) {
                 return None;
             }
-            let mut data = Vec::new();
-            while data.len() < limit {
-                let Some(chunk) = reply.chunk().await.ok()? else { break };
-                data.extend_from_slice(&chunk);
-            }
-            data.truncate(limit);
-            return Some((data, url));
+            return Some((read(&mut reply, limit).await.ok()?, url));
         }
         None
     }
@@ -342,7 +355,7 @@ mod tests {
         // Accepts connections and never answers.
         let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let link = format!("http://{}/", silent.local_addr().unwrap());
-        let links = Links::new(Client::builder(), |_| true);
+        let links = Links::new(client(Client::builder()), |_| true);
         let (cache, dir) = Cache::for_test("cancel");
         let stop = async {
             silent.accept().await.unwrap();
@@ -356,7 +369,7 @@ mod tests {
     /// A task can wait in the queue while the user switches previews off.
     #[tokio::test]
     async fn cancelling_counts_before_the_fetch_starts() {
-        let links = Links::new(Client::builder(), |_| true);
+        let links = Links::new(client(Client::builder()), |_| true);
         let (cache, _) = Cache::for_test("early");
         let (base, hits) = server().await;
         let link = format!("{base}/page");
@@ -370,7 +383,7 @@ mod tests {
     #[tokio::test]
     async fn previews_pages_within_the_limits() {
         // The rule for tests lets the local server through, and nothing else private.
-        let links = Links::new(Client::builder(), |u| u.host_str() == Some("127.0.0.1"));
+        let links = Links::new(client(Client::builder()), |u| u.host_str() == Some("127.0.0.1"));
         let (cache, dir) = Cache::for_test("links");
         let (base, hits) = server().await;
         let get = async |path: &str| links.preview(format!("{base}{path}"), &cache).await;

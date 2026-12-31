@@ -13,6 +13,7 @@ use gmessages_proto::{
 };
 use tokio::sync::{mpsc, watch};
 
+use crate::gif::{self, Gifs};
 use crate::keyring::Keyring;
 use crate::link::{LinkPreview, Links};
 use crate::login::Login;
@@ -67,6 +68,7 @@ pub struct Backend {
     keyring: Keyring,
     cache: Cache,
     links: Links,
+    gifs: Gifs,
     /// Held during a whole logout, so that a new login cannot mix with it.
     account: tokio::sync::Mutex<Option<Account>>,
     /// Held during a whole sign-in or logout, so that quitting can wait for it.
@@ -100,9 +102,10 @@ pub fn backend() -> &'static Backend {
             .enable_all()
             .build()
             .expect("tokio runtime"),
-        keyring: Keyring::default(),
+        keyring: Keyring::login(),
         cache: Cache::default(),
         links: Links::default(),
+        gifs: Gifs::default(),
         account: tokio::sync::Mutex::new(None),
         account_work: tokio::sync::Mutex::new(()),
         sign_in_cancel: Mutex::new(CancelToken::new()),
@@ -122,6 +125,10 @@ impl Backend {
 
     pub fn cache(&self) -> &Cache {
         &self.cache
+    }
+
+    pub fn gifs(&self) -> &Gifs {
+        &self.gifs
     }
 
     /// Events from now on.
@@ -196,6 +203,7 @@ impl Backend {
         lock(&self.conversations).clear();
         self.links.cancel_all();
         self.clear_cache();
+        self.gifs.forget_files();
         self.keyring
             .delete()
             .await
@@ -215,9 +223,10 @@ impl Backend {
         }
     }
 
+    /// Keeps the GIFs that wait to be sent.
     pub fn clear_cache(&self) {
         lock(&self.avatars).clear();
-        if let Err(e) = self.cache.clear() {
+        if let Err(e) = self.cache.clear_except(gif::CHOSEN) {
             eprintln!("cache: could not clear: {e}");
         }
     }

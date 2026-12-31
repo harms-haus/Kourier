@@ -21,6 +21,9 @@ Security rules
 - A session holds Google cookies, which open the whole Google account. Never print one or write it outside the keyring. Never print message text.
 - Text from messages, names and servers is untrusted. Show it with `Text.PlainText`, or through `linkify` in `text.js`.
 - `backend/src/link.rs` is the only code that may fetch an address from a message. It blocks private addresses, other ports, cookies and large pages, and checks every redirect. Keep it that way, and show the host of the link itself, not one the page claims.
+- `backend/src/gif.rs` is the only code that talks to KLIPY. The user's key is part of the request address, so never print an address or an error of the HTTP client there. Search only after the user types.
+- Animated pictures need `AnimatedImage`, which has no `sourceSize`. Use it only for files from `gif.rs`, which checks their size.
+- A small GIF can unpack to billions of pixels, and Qt reads them all. `backend/src/picture/gif.rs` refuses such files. It follows Qt's reader, so check it again when that changes.
 - Show pictures from others only with `SafeImage.qml`. `Image` with a `sourceSize` can scale a tiny file up to gigabytes, and so does `Avatar` from Kirigami Addons.
 - Never run `ffmpeg` on a received file.
 

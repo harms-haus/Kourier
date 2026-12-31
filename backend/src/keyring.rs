@@ -12,9 +12,8 @@ use tokio::process::Command;
 const MAX_LEN: usize = 8192;
 /// Long enough to type a password when the keyring asks for one.
 const WAIT: Duration = Duration::from_secs(120);
-const ATTRIBUTES: [&str; 4] = ["service", "org.kourier", "kind", "login"];
 /// Finds the item even in a locked keyring, where `secret-tool` only says nothing.
-const SEARCH: [&str; 8] = [
+const SEARCH: [&str; 7] = [
     "call",
     "--session",
     "--dest=org.freedesktop.secrets",
@@ -22,20 +21,17 @@ const SEARCH: [&str; 8] = [
     "--method=org.freedesktop.Secret.Service.SearchItems",
     "--timeout=10",
     "--",
-    "{'service': 'org.kourier', 'kind': 'login'}",
 ];
 
+/// One secret in the keyring. Each has its own item, so deleting one leaves the others.
 pub struct Keyring {
+    kind: &'static str,
+    label: &'static str,
     program: PathBuf,
     /// Asks the keyring service directly.
     gdbus: PathBuf,
 }
 
-impl Default for Keyring {
-    fn default() -> Self {
-        Keyring { program: "secret-tool".into(), gdbus: "gdbus".into() }
-    }
-}
 
 struct Reply {
     ok: bool,
@@ -73,13 +69,28 @@ async fn run(program: &Path, args: &[&str], input: &str) -> Result<Reply, String
 }
 
 impl Keyring {
-    async fn run(&self, args: &[&str], input: &str) -> Result<Reply, String> {
-        run(&self.program, &[args, &ATTRIBUTES].concat(), input).await
+    /// The Google login.
+    pub fn login() -> Self {
+        Self::new("login", "--label=Kourier login")
     }
 
-    /// Whether a login is stored, in a locked keyring too.
+    /// The user's own key for GIF searches.
+    pub fn gif_key() -> Self {
+        Self::new("klipy-key", "--label=Kourier KLIPY key")
+    }
+
+    fn new(kind: &'static str, label: &'static str) -> Self {
+        Keyring { kind, label, program: "secret-tool".into(), gdbus: "gdbus".into() }
+    }
+
+    async fn run(&self, args: &[&str], input: &str) -> Result<Reply, String> {
+        run(&self.program, &[args, &["service", "org.kourier", "kind", self.kind]].concat(), input).await
+    }
+
+    /// Whether the item is stored, in a locked keyring too.
     async fn exists(&self) -> Result<bool, String> {
-        let reply = run(&self.gdbus, &SEARCH, "").await?;
+        let item = format!("{{'service': 'org.kourier', 'kind': '{}'}}", self.kind);
+        let reply = run(&self.gdbus, &[&SEARCH, [item.as_str()].as_slice()].concat(), "").await?;
         if !reply.ok {
             return Err(message(&reply));
         }
@@ -89,9 +100,9 @@ impl Keyring {
 
     pub async fn store(&self, secret: &str) -> Result<(), String> {
         if secret.len() > MAX_LEN {
-            return Err("the login is too large for the keyring".into());
+            return Err("it is too large for the keyring".into());
         }
-        let reply = self.run(&["store", "--label=Kourier login"], secret).await?;
+        let reply = self.run(&["store", self.label], secret).await?;
         if reply.ok && reply.stderr.is_empty() { Ok(()) } else { Err(message(&reply)) }
     }
 
@@ -100,7 +111,7 @@ impl Keyring {
         let reply = self.run(&["lookup"], "").await?;
         if reply.ok {
             let text = String::from_utf8(reply.stdout);
-            return text.map(Some).map_err(|_| "the saved login is damaged".to_owned());
+            return text.map(Some).map_err(|_| "what the keyring holds is damaged".to_owned());
         }
         if !reply.stderr.is_empty() || self.exists().await? {
             return Err(message(&reply));
@@ -126,24 +137,27 @@ fn message(reply: &Reply) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     /// Stand-ins that run shell scripts. The item exists when there is a file `item`.
-    fn fake(name: &str, script: &str) -> Keyring {
+    pub(crate) fn fake(name: &str, script: &str) -> Keyring {
         let dir = std::env::temp_dir().join(format!("kourier-keyring-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir(&dir).unwrap();
         let write = |name: &str, script: &str| {
             let program = dir.join(name);
             let script = format!("#!/bin/sh\ncd '{}'\n{script}\n", dir.display());
-            std::fs::write(&program, script).unwrap();
-            std::fs::set_permissions(&program, PermissionsExt::from_mode(0o700)).unwrap();
+            // Another test can start a program while this one still has the script open, and
+            // Linux does not run a file that is open for writing. So `install` writes it.
+            let source = program.with_extension("sh");
+            std::fs::write(&source, script).unwrap();
+            let done = std::process::Command::new("install").arg("-m700").args([&source, &program]).status();
+            assert!(done.unwrap().success());
             program
         };
         let search = "test -e item && echo \"(@ao [], [objectpath '/org/1'])\" || echo '(@ao [], @ao [])'";
-        Keyring { program: write("secret-tool", script), gdbus: write("gdbus", search) }
+        Keyring { program: write("secret-tool", script), gdbus: write("gdbus", search), ..Keyring::login() }
     }
 
     #[tokio::test]
@@ -158,6 +172,19 @@ mod tests {
         ring.delete().await.unwrap();
         ring.delete().await.unwrap();
         assert_eq!(ring.load().await, Ok(None));
+    }
+
+    #[tokio::test]
+    async fn deleting_the_login_keeps_the_key() {
+        // The kind is the last argument.
+        let script = "for kind; do :; done; case $1 in store) cat >$kind;; lookup) cat $kind 2>/dev/null;; clear) rm $kind;; esac";
+        let login = fake("kinds", script);
+        let key = Keyring { program: login.program.clone(), gdbus: login.gdbus.clone(), ..Keyring::gif_key() };
+        login.store("cookies").await.unwrap();
+        key.store("abc").await.unwrap();
+        login.delete().await.unwrap();
+        assert_eq!(login.load().await, Ok(None));
+        assert_eq!(key.load().await.unwrap().unwrap(), "abc");
     }
 
     #[tokio::test]
@@ -180,14 +207,15 @@ mod tests {
 
     #[tokio::test]
     async fn a_missing_tool_is_an_error() {
-        let ring = Keyring { program: "/nonexistent/secret-tool".into(), ..Default::default() };
+        let ring = Keyring { program: "/nonexistent/secret-tool".into(), ..Keyring::login() };
         assert!(ring.load().await.unwrap_err().contains("did not start"));
     }
 
     #[tokio::test]
     async fn never_stores_part_of_a_login() {
         let ring = fake("long", "cat >/dev/null; echo 'secret-tool: password is too long' >&2");
-        assert!(ring.store("short").await.unwrap_err().contains("too long"));
+        let error = ring.store("short").await.unwrap_err();
+        assert!(error.contains("too long"), "{error}");
         assert!(ring.store(&"x".repeat(MAX_LEN + 1)).await.unwrap_err().contains("too large"));
     }
 }

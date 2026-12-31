@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
+import org.kourier
 
 // Where a message is written, with the files and the quote that go with it.
 ColumnLayout {
@@ -11,10 +12,34 @@ ColumnLayout {
     required property var app
     required property ListModel attachments
 
-    signal attachRequested()
+    property var gifs: GifSearch {}
+
+    signal fileRequested()
+    signal gifChosen(string url)
+    signal emojiRequested(Item anchor)
 
     function focusField() {
         sendField.forceActiveFocus()
+    }
+
+    // Puts text at the cursor, in place of the selection.
+    function insert(text) {
+        sendField.remove(sendField.selectionStart, sendField.selectionEnd)
+        sendField.insert(sendField.cursorPosition, text)
+    }
+
+    function send() {
+        drawer.close()
+        app.doSendMessage()
+        focusField()
+    }
+
+    // A GIF on its way must not end up in another conversation.
+    Connections {
+        target: composer.app
+        function onSelectedConversationIdChanged() {
+            drawer.close()
+        }
     }
 
     spacing: 0
@@ -124,56 +149,121 @@ ColumnLayout {
         }
     }
 
-    RowLayout {
+    ComposerDrawer {
+        id: drawer
+        Layout.fillWidth: true
+        Layout.leftMargin: Kirigami.Units.largeSpacing
+        Layout.rightMargin: Kirigami.Units.largeSpacing
+        Layout.topMargin: visible ? Kirigami.Units.largeSpacing : 0
+        gifs: composer.gifs
+        maxHeight: composer.app.height / 2
+        onDismissed: {
+            close()
+            composer.focusField()
+        }
+        onFileRequested: {
+            // The dialog gives the focus back to what had it, and the drawer is gone by then.
+            composer.focusField()
+            composer.fileRequested()
+        }
+        onGifChosen: url => {
+            composer.gifChosen(url)
+            composer.focusField()
+        }
+    }
+
+    Rectangle {
+        id: bar
+
+        // The buttons keep this size and stay at the bottom while the text grows.
+        readonly property real buttonSize: Kirigami.Units.gridUnit * 2
+
         Layout.fillWidth: true
         Layout.margins: Kirigami.Units.largeSpacing
-        spacing: Kirigami.Units.largeSpacing
+        implicitHeight: row.implicitHeight + Kirigami.Units.smallSpacing * 2
+        radius: buttonSize / 2 + Kirigami.Units.smallSpacing
+        Kirigami.Theme.colorSet: Kirigami.Theme.View
+        Kirigami.Theme.inherit: false
+        color: Kirigami.Theme.backgroundColor
+        border.color: sendField.activeFocus
+            ? Kirigami.Theme.highlightColor
+            : Kirigami.ColorUtils.linearInterpolation(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, 0.25)
 
-        Controls.RoundButton {
-            icon.name: "list-add"
-            Layout.alignment: Qt.AlignBottom
-            onClicked: composer.attachRequested()
-            Controls.ToolTip.text: "Add media"
-            Controls.ToolTip.visible: hovered
-            Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
-        }
+        RowLayout {
+            id: row
+            anchors.fill: parent
+            anchors.margins: Kirigami.Units.smallSpacing
+            spacing: Kirigami.Units.smallSpacing
 
-        Controls.ScrollView {
-            Layout.fillWidth: true
-            Layout.maximumHeight: Kirigami.Units.gridUnit * 8
-
-            Controls.TextArea {
-                id: sendField
-                placeholderText: composer.attachments.count > 0
-                    ? "Add a caption…"
-                    : "Type a message…"
-                wrapMode: TextEdit.Wrap
-                text: composer.app.outgoingText
-                onTextChanged: {
-                    composer.app.outgoingText = text
-                    composer.app.noteTyping(text)
-                }
-                Keys.onEscapePressed: composer.app.cancelReply()
-                Keys.onReturnPressed: function(event) {
-                    if (event.modifiers & Qt.ShiftModifier) {
-                        // Shift+Enter: insert newline
-                        event.accepted = false
+            ComposerButton {
+                size: bar.buttonSize
+                icon.name: drawer.page.length > 0 ? "dialog-close" : "list-add"
+                text: drawer.page.length > 0 ? "Close" : "Add a file or GIF"
+                onClicked: {
+                    if (drawer.page.length > 0) {
+                        drawer.dismissed()
                     } else {
-                        // Enter: send message
-                        event.accepted = true
-                        composer.app.doSendMessage()
+                        drawer.open()
                     }
                 }
             }
-        }
-        Controls.Button {
-            icon.name: "document-send"
-            text: "Send"
-            Layout.alignment: Qt.AlignBottom
-            enabled: composer.app.outgoingText.trim().length > 0 || composer.attachments.count > 0
-            onClicked: {
-                composer.app.doSendMessage()
-                sendField.forceActiveFocus()
+
+            Controls.ScrollView {
+                Layout.fillWidth: true
+                Layout.maximumHeight: Kirigami.Units.gridUnit * 8
+                Layout.alignment: Qt.AlignVCenter
+
+                Controls.TextArea {
+                    id: sendField
+                    background: null
+                    leftPadding: 0
+                    rightPadding: 0
+                    // An emoji from the picker replaces it.
+                    persistentSelection: true
+                    placeholderText: composer.attachments.count > 0
+                        ? "Add a caption…"
+                        : "Type a message…"
+                    wrapMode: TextEdit.Wrap
+                    text: composer.app.outgoingText
+                    onTextChanged: {
+                        composer.app.outgoingText = text
+                        composer.app.noteTyping(text)
+                    }
+                    Keys.onEscapePressed: {
+                        if (drawer.page.length > 0) {
+                            drawer.dismissed()
+                        } else {
+                            composer.app.cancelReply()
+                        }
+                    }
+                    Keys.onReturnPressed: event => enter(event)
+                    Keys.onEnterPressed: event => enter(event)
+
+                    // Sends. With Shift it starts a new line.
+                    function enter(event) {
+                        event.accepted = !(event.modifiers & Qt.ShiftModifier)
+                        if (event.accepted) {
+                            composer.send()
+                        }
+                    }
+                }
+            }
+
+            ComposerButton {
+                id: emojiButton
+                size: bar.buttonSize
+                icon.name: "smiley"
+                text: "Emoji"
+                onClicked: composer.emojiRequested(emojiButton)
+            }
+
+            ComposerButton {
+                size: bar.buttonSize
+                icon.name: "document-send"
+                text: "Send"
+                accent: true
+                enabled: composer.app.outgoingText.trim().length > 0 || composer.attachments.count > 0
+                onClicked: composer.send()
             }
         }
     }

@@ -43,5 +43,6 @@ ListModel {
         }
         return acceptFiles
     }
+    function get_file_size(url) { return 1000 }
     function send_typing() { typed += 1 }
 }

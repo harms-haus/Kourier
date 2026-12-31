@@ -4,6 +4,7 @@ use cxx_qt_lib_extras as _;
 
 pub use app_state::AppStateRust;
 pub use app_state::ConversationListRust;
+pub use app_state::GifSearchRust;
 pub use app_state::MessageListRust;
 
 #[cxx_qt::bridge]
@@ -64,6 +65,60 @@ mod ffi {
 
     impl cxx_qt::Threading for AppState {}
     impl cxx_qt::Threading for ConversationList {}
+
+    // ── GifSearch ────────────────────────────────────────────────
+
+    extern "RustQt" {
+        /// `key_state` is empty until `open` has looked, then "saved", "missing" or, when the
+        /// keyring does not answer, "unknown". `problem` is plain text for the user.
+        #[qobject]
+        #[qml_element]
+        #[qproperty(QString, key_state)]
+        #[qproperty(bool, busy)]
+        #[qproperty(bool, has_more)]
+        #[qproperty(QString, problem)]
+        type GifSearch = super::GifSearchRust;
+
+        #[qinvokable]
+        fn open(self: Pin<&mut GifSearch>);
+
+        #[qinvokable]
+        fn close(self: Pin<&mut GifSearch>);
+
+        #[qinvokable]
+        fn save_key(self: Pin<&mut GifSearch>, key: &QString);
+
+        #[qinvokable]
+        fn remove_key(self: Pin<&mut GifSearch>);
+
+        #[qsignal]
+        fn key_changed(self: Pin<&mut GifSearch>);
+
+        #[qinvokable]
+        fn search(self: Pin<&mut GifSearch>, text: &QString);
+
+        #[qinvokable]
+        fn stop(self: Pin<&mut GifSearch>);
+
+        #[qinvokable]
+        fn load_more(self: Pin<&mut GifSearch>);
+
+        #[qinvokable]
+        fn choose(self: Pin<&mut GifSearch>, row: i32);
+
+        /// More results, as a JSON list of titles. The first one ever has row 0.
+        #[qsignal]
+        fn found(self: Pin<&mut GifSearch>, titles: &QString);
+
+        /// The animation for a row. Empty when it could not be fetched.
+        #[qsignal]
+        fn preview_ready(self: Pin<&mut GifSearch>, row: i32, url: &QString);
+
+        #[qsignal]
+        fn chosen(self: Pin<&mut GifSearch>, url: &QString);
+    }
+
+    impl cxx_qt::Threading for GifSearch {}
 
     // ── ConversationList ─────────────────────────────────────────
 

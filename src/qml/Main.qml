@@ -646,7 +646,12 @@ Kirigami.ApplicationWindow {
                     app: root
                     attachments: stagedAttachments
                     visible: root.selectedConversationId.length > 0 && !root.messageListModel.loading
-                    onAttachRequested: attachmentDialog.open()
+                    onFileRequested: attachmentDialog.open()
+                    onGifChosen: url => attachmentDialog.stage(url)
+                    onEmojiRequested: anchor => emojiPopup.choose(anchor, emoji => {
+                        root.emojiStore.noteUsed(emoji)
+                        composer.insert(emoji)
+                    }, { alignRight: true, staysOpen: true })
 
                     Connections {
                         target: root
@@ -688,36 +693,10 @@ Kirigami.ApplicationWindow {
     }
 
     // ── Attachment Dialog ──
-    FileDialog {
+    AttachmentDialog {
         id: attachmentDialog
-        title: "Select Attachment"
-        nameFilters: ["All media (*.png *.jpg *.jpeg *.gif *.webp *.mp4 *.webm *.3gp)", "Images (*.png *.jpg *.jpeg *.gif *.webp)", "Videos (*.mp4 *.webm *.3gp)", "All files (*)"]
-        onAccepted: {
-            const url = String(attachmentDialog.selectedFile || attachmentDialog.currentFile);
-            if (url.length > 0) {
-                // Check file size via Rust FFI (fs::metadata — instant, no file read)
-                const maxBytes = 100 * 1024 * 1024; // 100 MB RCS limit
-                const size = root.messageListModel.get_file_size(url);
-                if (size < 0) {
-                    root.showPassiveNotification("Could not read file info", "short");
-                    return;
-                }
-                if (size > maxBytes) {
-                    const sizeMB = (size / 1048576).toFixed(1);
-                    root.showPassiveNotification(
-                        `File too large: ${sizeMB} MB (RCS limit is 100 MB)`,
-                        "long"
-                    );
-                    return;
-                }
-
-                stagedAttachments.append({ fileUrl: url, thumbUrl: "" });
-                const lower = url.toLowerCase();
-                if (lower.endsWith(".mp4") || lower.endsWith(".webm") || lower.endsWith(".3gp") || lower.endsWith(".3g2")) {
-                    root.messageListModel.request_thumbnail(url);
-                }
-            }
-        }
+        app: root
+        attachments: stagedAttachments
     }
 
     // ── Connections ──────────────────────────────────────────────

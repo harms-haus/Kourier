@@ -9,8 +9,11 @@ fn main() {
     let protocols = idle_protocol();
     CxxQtBuilder::new_qml_module(QmlModule::new("org.kourier").qml_files([
         "src/qml/Main.qml",
+        "src/qml/AttachmentDialog.qml",
         "src/qml/Badge.qml",
         "src/qml/Composer.qml",
+        "src/qml/ComposerButton.qml",
+        "src/qml/ComposerDrawer.qml",
         "src/qml/ConversationItem.qml",
         "src/qml/EmojiBarEditor.qml",
         "src/qml/EmojiCell.qml",
@@ -18,6 +21,8 @@ fn main() {
         "src/qml/EmojiPicker.qml",
         "src/qml/EmojiPopup.qml",
         "src/qml/EmojiStore.qml",
+        "src/qml/GifKeyForm.qml",
+        "src/qml/GifView.qml",
         "src/qml/LinkCard.qml",
         "src/qml/MessageDelegate.qml",
         "src/qml/QuoteBlock.qml",
