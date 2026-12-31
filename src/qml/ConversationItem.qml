@@ -16,7 +16,10 @@ Delegates.RoundedItemDelegate {
     required property string colour
     required property bool is_group_chat
     required property bool unread
+    required property bool muted
     required property string conversation_id
+
+    readonly property bool standsOut: unread && !muted
 
     contentItem: RowLayout {
         spacing: Kirigami.Units.largeSpacing
@@ -42,15 +45,25 @@ Delegates.RoundedItemDelegate {
                 Controls.Label {
                     text: conversationDelegate.name
                     elide: Text.ElideRight
-                    font.weight: conversationDelegate.unread ? Font.Bold : Font.Normal
+                    font.weight: conversationDelegate.standsOut ? Font.Bold : Font.Normal
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
+                }
+
+                Kirigami.Icon {
+                    Layout.preferredWidth: Kirigami.Units.iconSizes.small
+                    Layout.preferredHeight: Kirigami.Units.iconSizes.small
+                    source: "notifications-disabled"
+                    color: Kirigami.Theme.disabledTextColor
+                    isMask: true
+                    visible: conversationDelegate.muted
+                    Accessible.name: "Muted"
                 }
 
                 Controls.Label {
                     text: conversationDelegate.time
                     font: Kirigami.Theme.smallFont
-                    color: conversationDelegate.unread
+                    color: conversationDelegate.standsOut
                         ? Kirigami.Theme.highlightColor
                         : Kirigami.Theme.disabledTextColor
                     textFormat: Text.PlainText
@@ -68,14 +81,14 @@ Delegates.RoundedItemDelegate {
             }
         }
 
-        // Unread indicator dot
         Rectangle {
+            objectName: "unreadDot"
             Layout.preferredWidth: Kirigami.Units.smallSpacing * 2
             Layout.preferredHeight: Kirigami.Units.smallSpacing * 2
             Layout.alignment: Qt.AlignVCenter
             radius: width / 2
             color: Kirigami.Theme.highlightColor
-            visible: conversationDelegate.unread
+            visible: conversationDelegate.standsOut
         }
     }
 }

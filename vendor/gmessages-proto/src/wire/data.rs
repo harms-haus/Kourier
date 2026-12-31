@@ -9,6 +9,7 @@ message! {
         4 => preview: Msg<Preview>,
         5 => last_activity: I64,
         6 => unread: Bool,
+        7 => muted: Bool,
         10 => group: Bool,
         11 => outgoing_id: Str,
         12 => status: Enum,

@@ -9,8 +9,8 @@ use kourier_backend::{backend, Cursor, News, UiEvent};
 use super::utils::{file_url, filter_items, format_human_timestamp};
 use crate::ffi::{self, QHash_i32_QByteArray, QModelIndex, QVariant};
 
-const ROLES: [&str; 8] =
-    ["name", "preview", "time", "avatar_url", "is_group_chat", "unread", "conversation_id", "colour"];
+const ROLES: [&str; 9] =
+    ["name", "preview", "time", "avatar_url", "is_group_chat", "unread", "conversation_id", "colour", "muted"];
 
 #[derive(Default)]
 pub struct ConversationListRust {
@@ -69,6 +69,7 @@ impl ffi::ConversationList {
                 let person = c.others.first().filter(|p| !c.is_group && !p.colour.is_empty());
                 QVariant::from(&QString::from(person.map_or(&c.colour, |p| &p.colour)))
             }
+            8 => QVariant::from(&c.muted),
             _ => QVariant::default(),
         }
     }

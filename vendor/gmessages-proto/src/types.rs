@@ -748,6 +748,8 @@ pub struct Conversation {
     pub last_activity: Timestamp,
     /// Unread.
     pub unread: bool,
+    /// Muted on the phone.
+    pub muted: bool,
     /// A group conversation.
     pub is_group: bool,
     /// Our participant id in this conversation (sender of our messages).
@@ -827,6 +829,7 @@ impl From<wire::Conversation> for Conversation {
             }),
             last_activity: Timestamp(c.last_activity),
             unread: c.unread,
+            muted: c.muted,
             is_group: c.group,
             our_participant_id: c.outgoing_id,
             status: c.status.into(),
@@ -1467,6 +1470,15 @@ pub struct SendOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_muted_conversation_has_field_7() {
+        let muted = |bytes: &[u8]| {
+            Conversation::from(crate::codec::from_binary::<wire::Conversation>(bytes).unwrap()).muted
+        };
+        assert!(muted(b"\x0a\x02c1\x38\x01"));
+        assert!(!muted(b"\x0a\x02c1"));
+    }
 
     #[test]
     fn missing_ids_come_from_nested_references() {

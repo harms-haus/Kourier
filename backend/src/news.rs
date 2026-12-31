@@ -34,7 +34,7 @@ impl News {
         let newest = || self.seen.values().max().map_or(0, |at| at - SLACK);
         let known = self.seen.get(&c.id).copied().unwrap_or_else(newest);
         self.note(c);
-        self.started && c.unread && c.in_inbox && c.last_activity > known
+        self.started && c.unread && !c.muted && c.in_inbox && c.last_activity > known
     }
 }
 
@@ -48,6 +48,7 @@ mod tests {
             name: String::new(),
             preview: String::new(),
             unread,
+            muted: false,
             is_group: false,
             in_inbox: true,
             last_activity: minute * 60_000_000,
@@ -77,6 +78,14 @@ mod tests {
         let mut news = started();
         assert!(!news.is_news(&conversation("a", 101, false)));
         assert!(!news.is_news(&Conversation { in_inbox: false, ..conversation("a", 102, true) }));
+    }
+
+    #[test]
+    fn muted_conversations_are_not_news_even_after_unmuting() {
+        let mut news = started();
+        assert!(!news.is_news(&Conversation { muted: true, ..conversation("a", 101, true) }));
+        assert!(!news.is_news(&conversation("a", 101, true)));
+        assert!(news.is_news(&conversation("a", 102, true)));
     }
 
     #[test]

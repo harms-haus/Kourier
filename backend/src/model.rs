@@ -24,6 +24,8 @@ pub struct Conversation {
     pub name: String,
     pub preview: String,
     pub unread: bool,
+    /// Muted on the phone. New messages arrive without any notice.
+    pub muted: bool,
     pub is_group: bool,
     /// False once archived, deleted, blocked or marked as spam.
     pub in_inbox: bool,
@@ -201,6 +203,7 @@ impl From<&gm::Conversation> for Conversation {
             name: c.name.clone(),
             preview: c.preview.as_ref().map(|p| preview(p, c.is_group)).unwrap_or_default(),
             unread: c.unread,
+            muted: c.muted,
             is_group: c.is_group,
             in_inbox: c.folder() == Some(gm::Folder::Inbox),
             last_activity: c.last_activity.as_micros(),
