@@ -147,6 +147,9 @@ mod ffi {
         fn row_of(self: &ConversationList, conversation_id: &QString) -> i32;
 
         #[qinvokable]
+        fn picture_of(self: &ConversationList, conversation_id: &QString) -> QString;
+
+        #[qinvokable]
         fn apply_filter(self: Pin<&mut ConversationList>, filter: &QString);
 
         #[qinvokable]

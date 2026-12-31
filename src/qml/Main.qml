@@ -371,6 +371,14 @@ Kirigami.ApplicationWindow {
             root.notify(text, "long")
         }
 
+        // The row of the open conversation tells its picture too, but it can be out of view.
+        function onDataChanged() {
+            const picture = conversationList.picture_of(root.selectedConversationId)
+            if (root.selectedPerson && picture.length > 0 && picture !== root.selectedPerson.picture) {
+                root.selectedPerson = Object.assign({}, root.selectedPerson, { picture: picture })
+            }
+        }
+
         function onNew_text(conversationId, name, preview) {
             if (!root.viewingConversation || conversationId !== root.selectedConversationId) {
                 // The desktop shows the body as rich text.

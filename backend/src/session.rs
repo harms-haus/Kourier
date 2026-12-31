@@ -13,6 +13,7 @@ use gmessages_proto::{
 };
 use tokio::sync::{mpsc, watch};
 
+use crate::avatars::{Avatars, By};
 use crate::gif::{self, Gifs};
 use crate::keyring::Keyring;
 use crate::link::{LinkPreview, Links};
@@ -81,8 +82,7 @@ pub struct Backend {
     subscribers: Mutex<Vec<mpsc::UnboundedSender<UiEvent>>>,
     /// As the phone sent them. Sending needs the SIM and our participant id.
     conversations: Mutex<HashMap<String, gm::Conversation>>,
-    /// `None` for people without a picture.
-    avatars: Mutex<HashMap<AvatarId, Option<PathBuf>>>,
+    avatars: Avatars,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -114,7 +114,7 @@ pub fn backend() -> &'static Backend {
         disconnected: AtomicBool::new(false),
         subscribers: Mutex::default(),
         conversations: Mutex::default(),
-        avatars: Mutex::default(),
+        avatars: Avatars::default(),
     })
 }
 
@@ -225,7 +225,7 @@ impl Backend {
 
     /// Keeps the GIFs that wait to be sent.
     pub fn clear_cache(&self) {
-        lock(&self.avatars).clear();
+        self.avatars.forget();
         if let Err(e) = self.cache.clear_except(gif::CHOSEN) {
             eprintln!("cache: could not clear: {e}");
         }
@@ -335,6 +335,7 @@ impl Backend {
             // Lists fail to load while the phone is away, so its return counts as well.
             Event::Connected | Event::PhoneResponding => {
                 self.disconnected.store(false, Relaxed);
+                self.avatars.try_again();
                 status("");
                 self.emit(UiEvent::Connected);
             }
@@ -564,54 +565,26 @@ impl Backend {
         Some(path)
     }
 
-    /// Pictures of people, by id. People without one are left out.
+    /// Pictures of people. Those without one are left out.
     pub async fn avatars(&self, ids: &[AvatarId]) -> HashMap<AvatarId, PathBuf> {
-        let missing: Vec<AvatarId> = {
-            let known = lock(&self.avatars);
-            ids.iter().filter(|id| !known.contains_key(id)).cloned().collect()
+        let ask = |by, ids: Vec<String>| {
+            let client = self.client();
+            async move {
+                let client = client?;
+                let found = match by {
+                    By::Participant => client.participant_thumbnails(&ids).await,
+                    By::Contact => client.contact_thumbnails(&ids).await,
+                };
+                // The text of an error can hold parts of an answer, and with it ids.
+                let found = found.map_err(|e| match e {
+                    gm::Error::Timeout => "the phone did not answer",
+                    e if e.is_transient() => "the network or the server failed",
+                    _ => "the phone or the server refused",
+                })?;
+                Ok(found.into_iter().map(|t| (t.id, t.image)).collect())
+            }
         };
-        if !missing.is_empty()
-            && let Err(e) = self.fetch_avatars(&missing).await
-        {
-            eprintln!("avatars: {e}");
-        }
-        let known = lock(&self.avatars);
-        ids.iter()
-            .filter_map(|id| Some((id.clone(), known.get(id)?.clone()?)))
-            .collect()
-    }
-
-    async fn fetch_avatars(&self, ids: &[AvatarId]) -> Result<(), String> {
-        let client = self.client()?;
-        let (mut contacts, mut participants) = (Vec::new(), Vec::new());
-        for id in ids {
-            match id {
-                AvatarId::Contact(id) => contacts.push(id.clone()),
-                AvatarId::Participant(id) => participants.push(id.clone()),
-            }
-        }
-        let mut found = HashMap::new();
-        if !contacts.is_empty() {
-            for t in client.contact_thumbnails(&contacts).await.map_err(text)? {
-                found.insert(AvatarId::Contact(t.id), t.image);
-            }
-        }
-        if !participants.is_empty() {
-            for t in client.participant_thumbnails(&participants).await.map_err(text)? {
-                found.insert(AvatarId::Participant(t.id), t.image);
-            }
-        }
-        for id in ids {
-            let saved = found.get(id).and_then(|image| self.save_avatar(id, image));
-            lock(&self.avatars).insert(id.clone(), saved);
-        }
-        Ok(())
-    }
-
-    fn save_avatar(&self, id: &AvatarId, image: &[u8]) -> Option<PathBuf> {
-        let path = self.cache.path("avatar", &format!("{id:?}"), picture::extension(image)?);
-        self.cache.write(&path, image).ok()?;
-        Some(path)
+        self.avatars.get(ids, &self.cache, ask).await
     }
 }
 

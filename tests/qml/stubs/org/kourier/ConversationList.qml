@@ -18,6 +18,10 @@ ListModel {
         }
         return -1
     }
+    function picture_of(id) {
+        const row = row_of(id)
+        return row < 0 ? "" : get(row).avatar_url
+    }
     function apply_filter(filter) {}
     function mark_conversation_read(id) { read.push(id) }
     function update_preview(id, preview) {}

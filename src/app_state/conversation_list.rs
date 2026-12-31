@@ -57,11 +57,7 @@ impl ffi::ConversationList {
             0 => QVariant::from(&QString::from(&c.name)),
             1 => QVariant::from(&QString::from(&c.preview)),
             2 => QVariant::from(&QString::from(&format_human_timestamp(c.last_activity))),
-            3 => {
-                // One member's picture would stand for a whole group.
-                let url = c.others.first().filter(|_| !c.is_group).and_then(|p| self.avatars.get(&p.avatar));
-                QVariant::from(&url.cloned().unwrap_or_default())
-            }
+            3 => QVariant::from(&self.picture(c)),
             4 => QVariant::from(&c.is_group),
             5 => QVariant::from(&c.unread),
             6 => QVariant::from(&QString::from(&c.id)),
@@ -86,6 +82,18 @@ impl ffi::ConversationList {
     pub fn row_of(&self, conversation_id: &QString) -> i32 {
         let id = conversation_id.to_string();
         self.shown.iter().position(|c| c.id == id).map_or(-1, |row| row as i32)
+    }
+
+    /// Empty without a picture. One member's picture would stand for a whole group.
+    fn picture(&self, c: &Conversation) -> QString {
+        let person = c.others.first().filter(|_| !c.is_group);
+        person.and_then(|p| self.avatars.get(&p.avatar)).cloned().unwrap_or_default()
+    }
+
+    /// The picture for a conversation, also while a search hides it.
+    pub fn picture_of(&self, conversation_id: &QString) -> QString {
+        let id = conversation_id.to_string();
+        self.all.iter().find(|c| c.id == id).map(|c| self.picture(c)).unwrap_or_default()
     }
 
     /// Follows the connection from now on. Call once.
@@ -228,7 +236,7 @@ impl ffi::ConversationList {
 
     /// Fetches pictures that are not here yet. The backend remembers who has none.
     fn fetch_avatars(self: Pin<&mut Self>) {
-        let first_others = self.all.iter().filter_map(|c| c.others.first());
+        let first_others = self.all.iter().filter(|c| !c.is_group).filter_map(|c| c.others.first());
         let missing: Vec<AvatarId> = first_others
             .map(|p| p.avatar.clone())
             .filter(|id| !self.avatars.contains_key(id))

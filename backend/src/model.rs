@@ -2,11 +2,12 @@
 
 use gmessages_proto as gm;
 
-/// Whose picture to fetch. The phone has one call for each kind.
+/// Whose picture to fetch. One of the two can be empty.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum AvatarId {
-    Contact(String),
-    Participant(String),
+pub struct AvatarId {
+    pub participant: String,
+    /// Id in the address book of the phone.
+    pub contact: String,
 }
 
 #[derive(Clone)]
@@ -187,20 +188,15 @@ impl Message {
 
 impl From<&gm::Conversation> for Conversation {
     fn from(c: &gm::Conversation) -> Self {
-        let others = c.participants.iter().filter(|p| !p.is_me).filter_map(|p| {
-            let avatar = if !p.contact_id.is_empty() {
-                AvatarId::Contact(p.contact_id.clone())
-            } else if !p.id.is_empty() {
-                AvatarId::Participant(p.id.clone())
-            } else {
-                return None;
-            };
-            Some(Person {
-                participant_id: p.id.clone(),
-                name: p.display_name().to_owned(),
-                colour: colour(&p.colour),
-                avatar,
-            })
+        let mut others: Vec<_> = c.participants.iter().filter(|p| !p.is_me).collect();
+        others.retain(|p| !p.id.is_empty() || !p.contact_id.is_empty());
+        // The phone lists people who are not really there. The first one stands for the conversation.
+        others.sort_by_key(|p| !p.visible);
+        let others = others.into_iter().map(|p| Person {
+            participant_id: p.id.clone(),
+            name: p.display_name().to_owned(),
+            colour: colour(&p.colour),
+            avatar: AvatarId { participant: p.id.clone(), contact: p.contact_id.clone() },
         });
         let own_ids = c.participants.iter().filter(|p| p.is_me).map(|p| &p.id);
         let mut own_ids: Vec<String> = [&c.our_participant_id].into_iter().chain(own_ids).cloned().collect();
@@ -418,6 +414,20 @@ mod tests {
         let person = gm::Participant { id: "1".into(), number: "+15550100".into(), ..Default::default() };
         let c = gm::Conversation { participants: vec![person], ..Default::default() };
         assert_eq!(Conversation::from(&c).others[0].name, "+15550100");
+    }
+
+    #[test]
+    fn someone_who_is_really_there_stands_for_the_conversation() {
+        let person = |id: &str, visible| gm::Participant {
+            id: id.into(),
+            contact_id: format!("contact {id}"),
+            visible,
+            ..Default::default()
+        };
+        let c = gm::Conversation { participants: vec![person("1", false), person("2", true)], ..Default::default() };
+        let others = Conversation::from(&c).others;
+        assert_eq!(others.len(), 2);
+        assert_eq!(others[0].avatar, AvatarId { participant: "2".into(), contact: "contact 2".into() });
     }
 
     #[test]

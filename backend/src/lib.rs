@@ -3,6 +3,7 @@
 //! The Qt models only see the types of [`model`]. Nothing here may print a session, a
 //! cookie or message text.
 
+mod avatars;
 mod gif;
 mod keyring;
 mod link;
