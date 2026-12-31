@@ -276,8 +276,14 @@ Item {
                             topRightRadius: quote.active ? 0 : bubble.topRightRadius
                             bottomLeftRadius: bubble.textBelowMedia ? 0 : bubble.bottomLeftRadius
                             bottomRightRadius: bubble.textBelowMedia ? 0 : bubble.bottomRightRadius
-                            onOpened: messageDelegate.app.mediaViewer.show(messageDelegate.media_url, messageDelegate.mime_type)
-                            onRequested: messageDelegate.app.messageListModel.open_media(messageDelegate.message_id)
+                            onOpened: {
+                                messageDelegate.clicked()
+                                messageDelegate.app.mediaViewer.show(messageDelegate.media_url, messageDelegate.mime_type)
+                            }
+                            onRequested: {
+                                messageDelegate.clicked()
+                                messageDelegate.app.messageListModel.open_media(messageDelegate.message_id)
+                            }
                             onCancelled: messageDelegate.app.messageListModel.delete_message(messageDelegate.message_id)
                         }
                     }
@@ -334,6 +340,7 @@ Item {
                             host: messageDelegate.link_host
                             image: messageDelegate.link_image
                             onClicked: {
+                                messageDelegate.clicked()
                                 if (TextTools.isWebAddress(messageDelegate.link_url)) {
                                     Qt.openUrlExternally(messageDelegate.link_url)
                                 }

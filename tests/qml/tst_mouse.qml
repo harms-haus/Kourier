@@ -174,6 +174,49 @@ WindowCase {
         compare(ringedRows(), [0])
     }
 
+    // Without loading anything, so the rows are there at once.
+    function test_a_conversation_in_memory_starts_at_its_newest_message() {
+        clickText(4, Qt.LeftButton)
+        compare(ringedRows(), [4])
+        win.openConversation("c1", "Person 1")
+        win.messageListModel.modelReset()
+        wait(100)
+        compare(messages.currentIndex, 0)
+        verify(!ringedRows().some(row => row > 0), String(ringedRows()))
+        messages.forceActiveFocus(Qt.TabFocusReason)
+        compare(ringedRows(), [0])
+    }
+
+    function test_the_mark_goes_to_what_was_opened_data() {
+        const url = Qt.resolvedUrl("files/wide.png").toString()
+        const photo = { is_media: true, body: "", media_url: url, media_width: 200, media_height: 100 }
+        return [
+            { tag: "picture", is: photo, target: item => item.mediaState !== undefined },
+            { tag: "picture to fetch", is: Object.assign({}, photo, { media_url: "", media_state: "offered", mime_type: "video/mp4" }),
+                target: item => item.mediaState !== undefined },
+            // Not a web address, so that no browser opens.
+            { tag: "link card", is: { link_url: "nowhere", link_title: "Title", link_host: "a.example" }, target: item => item.host === "a.example" }
+        ]
+    }
+
+    function test_the_mark_goes_to_what_was_opened(data) {
+        win.messageListModel.set(2, Object.assign(message(2), data.is))
+        messages.forceActiveFocus(Qt.TabFocusReason)
+        compare(ringedRows(), [0])
+        wait(100)
+        const target = find(messages.itemAtIndex(2), data.target)
+        mouseClick(target, target.width / 2, 20)
+        if (data.tag === "picture") {
+            tryVerify(() => win.mediaViewer.opened)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !win.mediaViewer.visible)
+        }
+        compare(ringedRows(), [2])
+        keyClick(Qt.Key_Return)
+        menuOpens("m2")
+        closeMenu()
+    }
+
     function test_the_conversation_list_can_be_dragged_wider_and_narrower() {
         const page = win.pageStack.get(0)
         const handle = find(page, item => item.grip !== undefined)

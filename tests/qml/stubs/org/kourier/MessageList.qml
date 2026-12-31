@@ -32,8 +32,16 @@ ListModel {
         reacted.push(emoji)
         return addsReaction
     }
+    function open_media(id) {}
     function stop_link_previews() {}
-    function row_of(id) { return -1 }
+    function row_of(id) {
+        for (let i = 0; i < count; i++) {
+            if (get(i).message_id === id) {
+                return i
+            }
+        }
+        return -1
+    }
     function request_link_preview(id) { requested.push(id) }
     property bool acceptFiles: true
     function send_media(url, caption, replyTo) {

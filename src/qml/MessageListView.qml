@@ -185,6 +185,17 @@ ListView {
         }
     }
 
+    // One that is in memory is there at once, without loading.
+    Connections {
+        target: app
+        function onSelectedConversationIdChanged() {
+            // The motion belongs to the last conversation, and would leave the bottom of this one.
+            messageList.cancelFlick()
+            messageList.currentIndex = 0
+            messageList.scheduleScrollToLatest(4)
+        }
+    }
+
     // When conversation loads, scroll to bottom and suppress load_more
     Connections {
         target: app.messageListModel
@@ -217,6 +228,12 @@ ListView {
         interval: 16
         repeat: false
         onTriggered: {
+            // Moving the view also changes the height of the contents, which starts this timer just before
+            // `userAtBottom` says that the user has left.
+            if (!messageList.app.userAtBottom) {
+                messageList._scrollToLatestAttemptsRemaining = 0
+                return
+            }
             messageList.scrollToLatestMessage()
 
             if (messageList._scrollToLatestAttemptsRemaining > 1) {
