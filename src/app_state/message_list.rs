@@ -14,12 +14,12 @@ use core::pin::Pin;
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::QString;
 use kourier_backend::model::{Message, Person};
-use kourier_backend::{CancelToken, Cursor, LinkPreview, Place};
+use kourier_backend::{status_run, CancelToken, Cursor, LinkPreview, Place};
 
 use super::utils::{file_url, format_human_message_time, format_section_date};
 use crate::ffi::{self, QHash_i32_QByteArray, QModelIndex, QVariant};
 
-const ROLES: [&str; 31] = [
+const ROLES: [&str; 32] = [
     "body",
     "from_me",
     "transport_type",
@@ -51,6 +51,7 @@ const ROLES: [&str; 31] = [
     "link_text",
     "link_image",
     "group_place",
+    "shows_status",
 ];
 /// How many conversations to keep in memory.
 const CACHED: usize = 10;
@@ -226,6 +227,10 @@ impl ffi::MessageList {
                 }
             }
             30 => text(self.place(row).as_str()),
+            31 => {
+                let newer = self.items[..row].iter().rev().map(|i| &i.message);
+                QVariant::from(&status_run::ends_run(m, newer))
+            }
             _ => QVariant::default(),
         }
     }
@@ -308,21 +313,30 @@ impl ffi::MessageList {
         }
     }
 
-    /// The messages on both sides of `rows` show a date, a name or a tight corner because of them.
+    /// The messages on both sides of `rows` show a date, a name or a tight corner because of them, and
+    /// our own message before them may show its status.
     fn neighbours_changed(mut self: Pin<&mut Self>, rows: Range<usize>) {
         if rows.start > 0 {
             self.as_mut().row_changed(rows.start - 1);
         }
         if rows.end < self.items.len() {
-            self.row_changed(rows.end);
+            self.as_mut().row_changed(rows.end);
+        }
+        let older = self.items[rows.end..].iter().map(|i| &i.message);
+        if let Some(steps) = status_run::before(older).filter(|&steps| steps > 0) {
+            self.row_changed(rows.end + steps);
         }
     }
 
     /// Changes one message, in the open conversation or in one opened before.
     fn edit(mut self: Pin<&mut Self>, id: &str, change: impl FnOnce(&mut Item)) {
         if let Some(row) = self.position(id) {
+            let delivery = self.items[row].message.delivery;
             change(&mut self.as_mut().rust_mut().items[row]);
-            self.row_changed(row);
+            self.as_mut().row_changed(row);
+            if self.items[row].message.delivery != delivery {
+                self.neighbours_changed(row..row + 1);
+            }
             return;
         }
         let mut rust = self.rust_mut();

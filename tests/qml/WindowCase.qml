@@ -43,7 +43,7 @@ TestCase {
             shows_sender: false, group_place: "alone", is_media: false, is_info: false, is_local: false, is_start_of_day: false,
             media_url: "", media_state: "ready", thumbnail_url: "", mime_type: "", media_width: 0, media_height: 0,
             transport_type: 4, section_date: "Today", time: "12:04", status: "read", reply_to: "", reply_name: "", reply_text: "",
-            link_url: "", link_host: "", link_title: "", link_text: "", link_image: "", reactions: ""
+            link_url: "", link_host: "", link_title: "", link_text: "", link_image: "", reactions: "", shows_status: false
         }
     }
 

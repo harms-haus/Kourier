@@ -89,8 +89,6 @@ Kirigami.ApplicationWindow {
     property string replyText: ""
     // Unsent text by conversation id
     property var drafts: ({})
-    property int statusVisibleIndex: -1
-    property int lastMessageCount: 0
     property string pendingConversationFilter: ""
     property bool userAtBottom: true
 
@@ -122,8 +120,6 @@ Kirigami.ApplicationWindow {
         }
         root.selectedConversationName = name
         root.selectedPerson = person || { picture: "", colour: "", isGroup: false }
-        root.statusVisibleIndex = -1
-        root.lastMessageCount = 0
         root.messageListModel.load(id)
 
         // Push the conversation page if not already shown

@@ -98,6 +98,52 @@ WindowCase {
         verify(win.userAtBottom)
     }
 
+    function test_a_key_never_acts_on_a_message_out_of_view_data() {
+        const all = []
+        for (const [name, key] of [["enter", Qt.Key_Return], ["space", Qt.Key_Space], ["menu", Qt.Key_Menu]]) {
+            for (const by of ["wheel", "arrivals"]) {
+                all.push({ tag: `${name}, ${by}`, key: key, by: by })
+            }
+        }
+        return all
+    }
+
+    // The first key brings the message back, and the next one opens its menu.
+    function test_a_key_never_acts_on_a_message_out_of_view(data) {
+        messages.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Up)
+        const id = messages.currentItem.message_id
+        compare(id, "m1")
+        if (data.by === "wheel") {
+            // The list may still be on its way to the newest message, and then a turn is lost.
+            tryCompare(messages, "_scrollToLatestAttemptsRemaining", 0)
+            wait(100)
+            for (let i = 0; i < 40 && inView(messages); i++) {
+                mouseWheel(messages, messages.width / 2, 100, 0, 240)
+            }
+            tryVerify(() => !messages.moving)
+        } else {
+            for (let i = 0; i < 40; i++) {
+                win.messageListModel.insert(0, Object.assign(message(100 + i), {}))
+            }
+            tryVerify(() => messages.atYEnd)
+        }
+        wait(100)
+        verify(!inView(messages))
+        compare(messages.currentItem.message_id, id)
+
+        keyClick(data.key)
+        wait(50)
+        verify(!win.messageMenu.visible)
+        verify(inView(messages))
+        verify(messages.currentItem.current, "with its ring")
+        wait(200)
+        verify(inView(messages), "and it stays there")
+        keyClick(data.key)
+        tryVerify(() => win.messageMenu.opened)
+        compare(win.messageMenu.message.message_id, id)
+    }
+
     function test_a_message_can_be_answered() {
         messages.forceActiveFocus(Qt.TabFocusReason)
         keyClick(Qt.Key_Up)

@@ -1,55 +1,86 @@
 import QtQuick
 import org.kde.kirigami as Kirigami
 
-// The reactions under a message.
-Row {
+// The reactions to a message. The tooltip of each says whose it is.
+Flow {
     id: row
 
     required property Theme theme
     // JSON from the model: [{ emoji, names, mine, is_picture }]
     required property string reactions
+    required property real maxWidth
     property bool canReact: false
+    readonly property real lineHeight: Math.ceil(metrics.height)
 
     signal picked(string emoji)
 
+    width: {
+        let all = 0
+        for (let i = 0; i < repeater.count; i++) {
+            all += (i > 0 ? spacing : 0) + (repeater.itemAt(i)?.width ?? 0)
+        }
+        return Math.min(all, maxWidth)
+    }
+    spacing: Kirigami.Units.smallSpacing
+
+    FontMetrics {
+        id: metrics
+        font.family: row.theme.captionFont.family
+        font.pointSize: row.theme.captionFont.pointSize * 1.5
+    }
+
     Repeater {
+        id: repeater
         model: JSON.parse(row.reactions)
 
-        Rectangle {
-            id: pill
+        Item {
+            id: reaction
             required property var modelData
             readonly property bool canTap: row.canReact && !modelData.is_picture
 
-            width: label.implicitWidth + Kirigami.Units.largeSpacing * 2
-            height: label.implicitHeight + Kirigami.Units.mediumSpacing
-            radius: height / 2
-            color: modelData.mine ? row.theme.colors.selected : row.theme.colors.field
-            // Sets it apart from the bubble it hangs on.
-            border.width: 2
-            border.color: row.theme.colors.panel
+            width: Math.ceil(label.implicitWidth + (count.visible ? count.implicitWidth + 2 : 0))
+            height: row.lineHeight
+
+            Accessible.role: canTap ? Accessible.Button : Accessible.StaticText
+            Accessible.name: modelData.emoji + " " + modelData.names.join(", ")
+            Accessible.onPressAction: if (canTap) {
+                row.picked(modelData.emoji)
+            }
 
             Text {
                 id: label
-                anchors.centerIn: parent
-                text: pill.modelData.emoji + (pill.modelData.names.length > 1 ? " " + pill.modelData.names.length : "")
+                anchors.verticalCenter: parent.verticalCenter
+                text: reaction.modelData.emoji
+                textFormat: Text.PlainText
+                font: metrics.font
+                color: row.theme.colors.text
+            }
+            // Below the edge of the bubble, where its color is known
+            Text {
+                id: count
+                anchors.left: label.right
+                anchors.leftMargin: 2
+                anchors.bottom: parent.bottom
+                visible: reaction.modelData.names.length > 1
+                text: reaction.modelData.names.length
                 textFormat: Text.PlainText
                 font: row.theme.captionFont
-                color: pill.modelData.mine ? row.theme.colors.selectedInk : row.theme.colors.text
+                color: row.theme.colors.text
             }
 
             HoverHandler {
                 id: hover
-                cursorShape: pill.canTap ? Qt.PointingHandCursor : Qt.ArrowCursor
+                cursorShape: reaction.canTap ? Qt.PointingHandCursor : Qt.ArrowCursor
             }
             TapHandler {
-                enabled: pill.canTap
+                enabled: reaction.canTap
                 gesturePolicy: TapHandler.ReleaseWithinBounds
-                onTapped: row.picked(pill.modelData.emoji)
+                onTapped: row.picked(reaction.modelData.emoji)
             }
 
             Tip {
                 theme: row.theme
-                text: pill.modelData.names.join(", ")
+                text: reaction.modelData.names.join(", ")
                 shown: hover.hovered
             }
         }

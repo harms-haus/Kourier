@@ -14,6 +14,7 @@ mod news;
 mod page;
 mod picture;
 mod place;
+pub mod status_run;
 mod session;
 mod signin;
 mod slot;

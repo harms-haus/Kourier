@@ -9,7 +9,6 @@ Item {
     width: 600
     height: 400
 
-    property int statusVisibleIndex: -1
     MessageList { id: model }
     property alias messageListModel: model
     property var mediaViewer: ({})
@@ -33,7 +32,7 @@ Item {
             reactions: JSON.stringify([{ emoji: root.attack, names: [root.attack], mine: false }])
             reply_to: "0"; reply_name: root.attack; reply_text: root.attack
             link_url: "https://a.example"; link_host: root.attack; link_title: root.attack
-            link_text: root.attack; link_image: ""; is_info: false
+            link_text: root.attack; link_image: ""; is_info: false; shows_status: false
             width: 600
         }
     }
@@ -78,10 +77,10 @@ Item {
             const item = createTemporaryObject(delegate, root, { is_info: data.notice })
             verify(item)
             const showing = texts(item).filter(t => t.text.includes("127.0.0.1"))
-            // The body, the sender, the quote (2), the link card (3) and a reaction
-            verify(showing.length >= 8, showing.length)
+            // The body, the sender, the quote (2), the link card (3) and a reaction, which a notice has not
+            verify(showing.length >= (data.notice ? 7 : 8), showing.length)
             compare(showing.filter(t => t.textFormat === Text.RichText).length, data.notice ? 0 : 1)
-            compare(showing.filter(t => t.text === root.attack && t.textFormat === Text.PlainText).length, data.notice ? 8 : 7)
+            compare(showing.filter(t => t.text === root.attack && t.textFormat === Text.PlainText).length, 7)
             for (const t of showing) {
                 verify(t.textFormat === Text.PlainText || !/<img/i.test(t.text), t.text)
                 verify(t.textFormat !== Text.AutoText)
@@ -108,24 +107,20 @@ Item {
                     { emoji: "B", names: ["Bob"], mine: false, is_picture: true }
                 ])
             })
-            root.statusVisibleIndex = -1
             waitForRendering(item)
             mouseClick(pill(item, "A"))
             compare(model.reacted, ["A"])
-            compare(root.statusVisibleIndex, -1)
             mouseClick(pill(item, "B"))
             compare(model.reacted, ["A"], "a picture cannot be sent")
         }
 
         function test_a_tap_on_a_quote_does_only_that() {
             const item = createTemporaryObject(delegate, root, { reply_name: "Quoted", index: 5 })
-            root.statusVisibleIndex = -1
             waitForRendering(item)
             let went = ""
             item.quoteClicked.connect(id => went = id)
             mouseClick(texts(item).find(t => t.text === "Quoted"))
             compare(went, "0")
-            compare(root.statusVisibleIndex, -1)
         }
 
         function test_a_tooltip_is_plain_text_and_exists_only_while_it_shows() {
@@ -145,7 +140,6 @@ Item {
 
         function test_a_failed_message_says_so(data) {
             const item = createTemporaryObject(delegate, root, { from_me: true, status: data.status, index: 5 })
-            root.statusVisibleIndex = -1
             compare(texts(item).some(t => t.visible && t.text.startsWith("Failed to send")), data.says)
         }
 
@@ -154,6 +148,7 @@ Item {
                 { tag: "text", is: { sender_name: "Ann" }, name: "Ann, Hello, 12:04" },
                 { tag: "mine", is: { from_me: true }, name: "You, Hello, 12:04" },
                 { tag: "failed", is: { from_me: true, status: "failed" }, name: "You, Hello, 12:04, Failed to send" },
+                { tag: "delivered", is: { from_me: true, shows_status: true }, name: "You, Hello, 12:04, Delivered" },
                 { tag: "picture", is: { sender_name: "Ann", is_media: true, body: "" }, name: "Ann, Picture, 12:04" },
                 { tag: "video", is: { sender_name: "Ann", is_media: true, mime_type: "video/mp4" }, name: "Ann, Video, Hello, 12:04" },
                 { tag: "info", is: { is_info: true }, name: "Hello" }

@@ -47,22 +47,19 @@ Item {
     // Among the messages of one person in a row: "alone", "first", "middle" or "last"
     required property string group_place
 
-    // The arrow keys are here.
+    // Of my messages, the last one that got as far as its status says
+    required property bool shows_status
+
+    // The ring is here. Only the keyboard moves it.
     property bool current: false
 
     signal quoteClicked(string id)
-    signal clicked()
 
     Accessible.role: Accessible.ListItem
     Accessible.name: {
         const content = [is_media ? isVideo ? "Video" : "Picture" : "", body].filter(part => part.length > 0).join(", ")
-        const parts = is_info ? [content] : [from_me ? "You" : sender_name, content, time, isFailed ? "Failed to send" : ""]
+        const parts = is_info ? [content] : [from_me ? "You" : sender_name, content, time, deliveryShown]
         return parts.filter(part => part.length > 0).join(", ")
-    }
-
-    function showStatus() {
-        clicked()
-        app.statusVisibleIndex = index
     }
 
     // Asked for only once the message is near the screen.
@@ -80,6 +77,7 @@ Item {
     readonly property bool canAnswer: transport_type === 4 && !is_local && !is_info
     readonly property bool canDelete: (from_me || is_local) && !is_info
     readonly property bool isFailed: status === "failed"
+    readonly property string deliveryShown: isFailed || shows_status ? TextTools.deliveryName(status) : ""
     // 1=SMS, 2=Downloaded MMS, 3=Undownloaded MMS
     readonly property bool isSms: transport_type >= 1 && transport_type <= 3
     readonly property bool isVideo: mime_type.startsWith("video/")
@@ -92,6 +90,8 @@ Item {
     readonly property color ink: isFailed ? theme.colors.failedInk
         : !from_me ? theme.colors.text
         : isSms ? theme.colors.sentSmsInk : theme.colors.sentInk
+    // How far the reactions and the circle reach into the bubble. The text ends above that.
+    readonly property real hang: theme.textPadding
     // Where bubbles start, beside the pictures of the senders
     readonly property real indent: from_me ? 0 : theme.smallAvatar + Kirigami.Units.largeSpacing
 
@@ -192,6 +192,8 @@ Item {
             layoutDirection: messageDelegate.from_me ? Qt.RightToLeft : Qt.LeftToRight
             spacing: Kirigami.Units.largeSpacing
             visible: !messageDelegate.is_info
+            // The buttons fit in here also beside a single line, so none of them is cut or out of reach.
+            Layout.minimumHeight: hoverSpot.neededHeight
 
             HoverHandler {
                 id: rowHover
@@ -221,6 +223,7 @@ Item {
                 readonly property real tight: messageDelegate.theme.tightRadius
                 readonly property bool textBelowMedia: bubbleText.visible || linkCard.active
 
+                Layout.alignment: Qt.AlignBottom
                 Layout.maximumWidth: maxWidth
                 Layout.minimumWidth: round * 2
                 // Text below a picture is as wide as the picture.
@@ -277,11 +280,9 @@ Item {
                             bottomLeftRadius: bubble.textBelowMedia ? 0 : bubble.bottomLeftRadius
                             bottomRightRadius: bubble.textBelowMedia ? 0 : bubble.bottomRightRadius
                             onOpened: {
-                                messageDelegate.clicked()
                                 messageDelegate.app.mediaViewer.show(messageDelegate.media_url, messageDelegate.mime_type)
                             }
                             onRequested: {
-                                messageDelegate.clicked()
                                 messageDelegate.app.messageListModel.open_media(messageDelegate.message_id)
                             }
                             onCancelled: messageDelegate.app.messageListModel.delete_message(messageDelegate.message_id)
@@ -340,7 +341,6 @@ Item {
                             host: messageDelegate.link_host
                             image: messageDelegate.link_image
                             onClicked: {
-                                messageDelegate.clicked()
                                 if (TextTools.isWebAddress(messageDelegate.link_url)) {
                                     Qt.openUrlExternally(messageDelegate.link_url)
                                 }
@@ -358,41 +358,41 @@ Item {
                 }
 
                 TapHandler {
-                    acceptedButtons: Qt.LeftButton
-                    onTapped: messageDelegate.showStatus()
-                }
-                TapHandler {
                     acceptedButtons: Qt.RightButton
-                    onTapped: {
-                        messageDelegate.clicked()
-                        messageDelegate.app.messageMenu.openFor(messageDelegate)
-                    }
+                    onTapped: messageDelegate.app.messageMenu.openFor(messageDelegate)
                 }
-            }
 
-            // While the pointer or the keyboard is on the message
-            Loader {
-                Layout.alignment: Qt.AlignVCenter
-                active: messageDelegate.canAnswer && (rowHover.hovered || messageDelegate.current
-                    || (messageDelegate.app.reactionBar.visible && messageDelegate.app.reactionBar.anchor === bubble))
-                visible: active
-                sourceComponent: Row {
-                    PillButton {
-                        id: reactButton
+                // Outside the bubble and outside the layout, so nothing moves when it comes.
+                Loader {
+                    id: hoverSpot
+                    readonly property real gap: Kirigami.Units.largeSpacing
+                    readonly property real room: messageCol.width - messageDelegate.indent - bubble.width - gap
+                    readonly property real buttonSize: messageDelegate.theme.smallIconButton
+                    readonly property FontMetrics metrics: messageDelegate.theme.captionMetrics
+                    // A wide bubble in a narrow window
+                    readonly property bool stacked: messageDelegate.canAnswer
+                        && room < buttonSize * 2 + Kirigami.Units.smallSpacing + Math.ceil(metrics.advanceWidth(messageDelegate.time))
+                    // Many reactions reach further than a short bubble. The buttons end above them.
+                    readonly property real below: footer.active && footer.width + gap > bubble.width ? messageDelegate.hang : 0
+                    // Known before the pointer comes, so that nothing moves then
+                    readonly property real neededHeight: !messageDelegate.canAnswer ? 0
+                        : buttonSize + (stacked ? Math.ceil(metrics.height) : 0) + below
+
+                    x: messageDelegate.from_me ? -width - gap : bubble.width + gap
+                    y: Math.round(Math.min((bubble.height - height) / 2, bubble.height - below - height))
+                    active: !messageDelegate.is_info && (rowHover.hovered || messageDelegate.current || holdsBar)
+                    readonly property bool holdsBar: messageDelegate.app.reactionBar.visible
+                        && messageDelegate.app.reactionBar.anchor === bubble
+                    sourceComponent: HoverActions {
                         theme: messageDelegate.theme
-                        size: messageDelegate.theme.smallIconButton
-                        focusPolicy: Qt.NoFocus
-                        icon.name: "smiley"
-                        text: "React"
-                        onClicked: messageDelegate.chooseReaction(reactButton, Qt.rect(0, 0, width, height))
-                    }
-                    PillButton {
-                        theme: messageDelegate.theme
-                        size: messageDelegate.theme.smallIconButton
-                        focusPolicy: Qt.NoFocus
-                        icon.name: "mail-reply-sender"
-                        text: "Reply"
-                        onClicked: messageDelegate.reply()
+                        time: messageDelegate.time + (messageDelegate.isSms ? " · SMS" : "")
+                        fromMe: messageDelegate.from_me
+                        // The keyboard has the menu for them.
+                        hasButtons: messageDelegate.canAnswer && (rowHover.hovered || holdsBar)
+                        stacked: hoverSpot.stacked && hasButtons
+                        room: hoverSpot.room
+                        onReact: button => messageDelegate.chooseReaction(button, Qt.rect(0, 0, button.width, button.height))
+                        onReply: messageDelegate.reply()
                     }
                 }
             }
@@ -401,42 +401,55 @@ Item {
             Item { Layout.fillWidth: true }
         }
 
+        // On the lower edge of the bubble: the reactions, and the circle at the right of mine
         Loader {
+            id: footer
+            readonly property bool hasReactions: messageDelegate.reactions.length > 0
+            readonly property bool hasMark: messageDelegate.shows_status && !messageDelegate.isFailed
+
             Layout.alignment: messageDelegate.from_me ? Qt.AlignRight : Qt.AlignLeft
             Layout.leftMargin: messageDelegate.indent + Kirigami.Units.largeSpacing
             Layout.rightMargin: Kirigami.Units.largeSpacing
-            // Hangs on the bubble
-            Layout.topMargin: -Kirigami.Units.largeSpacing * 1.5
-            active: messageDelegate.reactions.length > 0
+            Layout.topMargin: -messageCol.spacing - messageDelegate.hang
+            active: !messageDelegate.is_info && (hasReactions || hasMark)
             visible: active
             z: 1
-            sourceComponent: ReactionRow {
-                theme: messageDelegate.theme
-                reactions: messageDelegate.reactions
-                canReact: messageDelegate.canAnswer
-                onPicked: emoji => messageDelegate.app.react(messageDelegate.message_id, emoji)
+            sourceComponent: Row {
+                spacing: Kirigami.Units.smallSpacing
+
+                Loader {
+                    id: reactionRow
+                    active: footer.hasReactions
+                    visible: active
+                    sourceComponent: ReactionRow {
+                        theme: messageDelegate.theme
+                        reactions: messageDelegate.reactions
+                        canReact: messageDelegate.canAnswer
+                        maxWidth: bubble.maxWidth - Kirigami.Units.gridUnit * 2
+                        onPicked: emoji => messageDelegate.app.react(messageDelegate.message_id, emoji)
+                    }
+                }
+                Loader {
+                    // In the middle of the first line of reactions
+                    y: Math.round(((reactionRow.item?.lineHeight ?? height) - height) / 2)
+                    active: footer.hasMark
+                    visible: active
+                    sourceComponent: StatusMark {
+                        theme: messageDelegate.theme
+                        delivery: messageDelegate.status
+                    }
+                }
             }
         }
 
         Loader {
-            Layout.alignment: messageDelegate.from_me ? Qt.AlignRight : Qt.AlignLeft
-            Layout.leftMargin: messageDelegate.indent + messageDelegate.theme.bubblePadding
+            Layout.alignment: Qt.AlignRight
             Layout.rightMargin: messageDelegate.theme.bubblePadding
-            active: !messageDelegate.is_info
-                && (messageDelegate.isFailed || messageDelegate.index === messageDelegate.app.statusVisibleIndex)
+            active: messageDelegate.isFailed
             visible: active
-            sourceComponent: MessageStatus {
+            sourceComponent: FailedNote {
                 theme: messageDelegate.theme
-                time: messageDelegate.time
-                delivery: messageDelegate.from_me ? messageDelegate.status : ""
-                isSms: messageDelegate.isSms
             }
         }
-    }
-
-    TapHandler {
-        acceptedButtons: Qt.LeftButton
-        grabPermissions: PointerHandler.CanTakeOverFromAnything
-        onTapped: messageDelegate.showStatus()
     }
 }

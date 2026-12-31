@@ -19,7 +19,9 @@ impl ffi::MessageList {
             None => "Someone".to_owned(),
         };
         let list = m.reactions.iter().map(|r| {
-            let names: Vec<String> = r.by.iter().map(name).collect();
+            // We come first, so that the tooltip starts with "You".
+            let (ours, others): (Vec<_>, Vec<_>) = r.by.iter().partition(|id| self.own_ids.contains(id));
+            let names: Vec<String> = ours.into_iter().chain(others).map(name).collect();
             json!({ "emoji": r.emoji, "names": names, "mine": r.is_ours(&self.own_ids),
                     "is_picture": r.is_picture })
         });

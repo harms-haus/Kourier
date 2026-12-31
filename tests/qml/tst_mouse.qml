@@ -78,28 +78,41 @@ WindowCase {
         ;({ text: clickText, edge: clickEdge, beside: clickBeside })[data.place](data.row, button)
     }
 
-    function test_the_keys_belong_to_the_message_that_was_clicked_data() {
+    // Where Enter would act on a message without a ring
+    function enterDoesNothing() {
+        for (const key of [Qt.Key_Return, Qt.Key_Space, Qt.Key_Menu]) {
+            if (!composerField().activeFocus) {
+                keyClick(key)
+            }
+        }
+        wait(20)
+        verify(!win.messageMenu.visible)
+        compare(ringedRows(), [])
+    }
+
+    function test_a_click_marks_nothing_data() {
         return cases(["text", "edge", "beside"])
     }
 
-    function test_the_keys_belong_to_the_message_that_was_clicked(data) {
+    function test_a_click_marks_nothing(data) {
         begin(data, Qt.LeftButton)
+        compare(ringedRows(), [])
+        // The buttons go away with the pointer.
+        mouseMove(win.contentItem, 5, 5)
+        tryVerify(() => find(messages, item => item.text === "React" && item.clicked) === null)
         if (data.from === "composer" && data.place !== "text") {
-            // Nothing there takes the focus.
-            verify(composerField().activeFocus)
-            compare(ringedRows(), [])
+            verify(composerField().activeFocus, "nothing there takes the focus")
             return
         }
-        compare(ringedRows(), [data.row])
-        keyClick(Qt.Key_Return)
-        menuOpens("m" + data.row)
-        closeMenu()
-        compare(ringedRows(), [data.row])
+        enterDoesNothing()
+        // The arrow keys go on from the text that has the focus, or from where they were.
+        const next = data.place === "text" ? data.row + 1 : 2
         keyClick(Qt.Key_Up)
-        compare(ringedRows(), [data.row + 1])
+        compare(ringedRows(), [next])
         keyClick(Qt.Key_Return)
-        menuOpens("m" + (data.row + 1))
+        menuOpens("m" + next)
         closeMenu()
+        compare(ringedRows(), [next], "the menu came from the keyboard")
     }
 
     function test_a_right_click_leaves_the_focus_data() {
@@ -127,15 +140,11 @@ WindowCase {
             compare(ringedRows(), [])
             return
         }
-        compare(ringedRows(), [data.row])
-        keyClick(Qt.Key_Return)
-        menuOpens("m" + data.row)
-        closeMenu()
+        enterDoesNothing()
     }
 
-    function test_reply_after_a_click_answers_the_clicked_message() {
-        clickText(3, Qt.LeftButton)
-        keyClick(Qt.Key_Return)
+    function test_reply_answers_the_clicked_message() {
+        clickText(3, Qt.RightButton)
         menuOpens("m3")
         keyClick(Qt.Key_Down)
         keyClick(Qt.Key_Return)
@@ -150,7 +159,7 @@ WindowCase {
         mouseRelease(text, text.width - 1, 8)
         compare(text.selectedText, "Message 3")
         verify(text.activeFocus, "for Ctrl+C")
-        compare(ringedRows(), [3])
+        compare(ringedRows(), [])
     }
 
     // A click far up must not move the view or the keys to the newest message.
@@ -159,17 +168,16 @@ WindowCase {
         messages.positionViewAtIndex(20, ListView.Center)
         const at = messages.contentY
         clickText(20, Qt.LeftButton)
-        compare(ringedRows(), [20])
         compare(messages.contentY, at)
-        keyClick(Qt.Key_Return)
-        menuOpens("m20")
-        closeMenu()
+        keyClick(Qt.Key_Up)
+        compare(ringedRows(), [21])
     }
 
     function test_the_next_conversation_starts_at_its_newest_message() {
         clickText(4, Qt.LeftButton)
         win.messageListModel.loading = true
         win.messageListModel.loading = false
+        composerField().forceActiveFocus()
         messages.forceActiveFocus(Qt.TabFocusReason)
         compare(ringedRows(), [0])
     }
@@ -177,17 +185,28 @@ WindowCase {
     // Without loading anything, so the rows are there at once.
     function test_a_conversation_in_memory_starts_at_its_newest_message() {
         clickText(4, Qt.LeftButton)
-        compare(ringedRows(), [4])
         win.openConversation("c1", "Person 1")
         win.messageListModel.modelReset()
         wait(100)
         compare(messages.currentIndex, 0)
-        verify(!ringedRows().some(row => row > 0), String(ringedRows()))
+        compare(ringedRows(), [])
+        composerField().forceActiveFocus()
         messages.forceActiveFocus(Qt.TabFocusReason)
         compare(ringedRows(), [0])
     }
 
-    function test_the_mark_goes_to_what_was_opened_data() {
+    function test_another_conversation_has_no_ring_until_a_key() {
+        messages.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Up)
+        compare(ringedRows(), [1])
+        win.openConversation("c1", "Person 1")
+        messages.forceActiveFocus()
+        compare(ringedRows(), [])
+        keyClick(Qt.Key_Up)
+        compare(ringedRows(), [1])
+    }
+
+    function test_opening_something_marks_nothing_data() {
         const url = Qt.resolvedUrl("files/wide.png").toString()
         const photo = { is_media: true, body: "", media_url: url, media_width: 200, media_height: 100 }
         return [
@@ -199,7 +218,7 @@ WindowCase {
         ]
     }
 
-    function test_the_mark_goes_to_what_was_opened(data) {
+    function test_opening_something_marks_nothing(data) {
         win.messageListModel.set(2, Object.assign(message(2), data.is))
         messages.forceActiveFocus(Qt.TabFocusReason)
         compare(ringedRows(), [0])
@@ -211,10 +230,7 @@ WindowCase {
             keyClick(Qt.Key_Escape)
             tryVerify(() => !win.mediaViewer.visible)
         }
-        compare(ringedRows(), [2])
-        keyClick(Qt.Key_Return)
-        menuOpens("m2")
-        closeMenu()
+        enterDoesNothing()
     }
 
     function test_the_conversation_list_can_be_dragged_wider_and_narrower() {

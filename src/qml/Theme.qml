@@ -43,6 +43,9 @@ QtObject {
         family: Kirigami.Theme.defaultFont.family,
         pointSize: Math.max(Kirigami.Theme.smallFont.pointSize, Kirigami.Theme.defaultFont.pointSize * 0.9)
     })
+    readonly property FontMetrics captionMetrics: FontMetrics {
+        font: theme.captionFont
+    }
     readonly property font titleFont: Qt.font({
         family: Kirigami.Theme.defaultFont.family,
         pointSize: Kirigami.Theme.defaultFont.pointSize * 1.35,

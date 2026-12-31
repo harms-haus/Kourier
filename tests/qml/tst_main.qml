@@ -222,7 +222,7 @@ TestCase {
         for (let i = 0; i < 40; i++) {
             win.messageListModel.append({
                 message_id: "m" + i, body: "A message that is long enough to need more lines in a narrow window",
-                from_me: false, sender_name: "Ann", sender_colour: "", avatar_url: "", shows_sender: false, group_place: "alone",
+                from_me: false, sender_name: "Ann", sender_colour: "", avatar_url: "", shows_status: false, shows_sender: false, group_place: "alone",
                 is_media: false, is_info: false, is_local: false, is_start_of_day: false, media_url: "", media_state: "ready",
                 thumbnail_url: "", mime_type: "", media_width: 0, media_height: 0, transport_type: 4, section_date: "Today",
                 time: "12:04", status: "read", reply_to: "", reply_name: "", reply_text: "", link_url: "", link_host: "",

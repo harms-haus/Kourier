@@ -30,6 +30,11 @@ function linkify(text, linkColor) {
     return (html + escapeHtml(text.slice(end))).replace(/\n/g, "<br>")
 }
 
+// How far a message got, for people. The model has the names of the phone.
+function deliveryName(delivery) {
+    return { sending: "Sending", sent: "Sent", received: "Delivered", read: "Read", failed: "Failed to send" }[delivery] || ""
+}
+
 function isWebAddress(url) {
     return /^https?:\/\//i.test(url)
 }

@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Templates as T
+import org.kde.kirigami as Kirigami
 
 // The messages of the open conversation, newest at the bottom.
 ListView {
@@ -23,7 +24,24 @@ ListView {
     Accessible.role: Accessible.List
     Accessible.name: "Messages"
 
+    // Shows on which message Enter acts. Only the keyboard brings it, and a click takes it away.
+    property bool ring: false
+    property bool _focusWasElsewhere: true
+
+    Item {
+        parent: messageList
+        anchors.fill: parent
+        z: 1
+        PointHandler {
+            acceptedButtons: Qt.AllButtons
+            onActiveChanged: if (active) {
+                messageList.ring = false
+            }
+        }
+    }
+
     function goTo(row) {
+        ring = true
         currentIndex = Math.max(0, Math.min(count - 1, row))
         positionViewAtIndex(currentIndex, ListView.Contain)
         app.userAtBottom = atYEnd
@@ -36,7 +54,7 @@ ListView {
         goTo(row >= 0 && row !== currentIndex ? row : currentIndex + direction * 5)
     }
 
-    // A click on the text of a message gives the focus to that text. The keys then belong to that message.
+    // A click on the text of a message gives the focus to that text. The arrow keys then start there.
     Connections {
         target: messageList.Window.window
         function onActiveFocusItemChanged() {
@@ -45,6 +63,18 @@ ListView {
     }
     function followFocus() {
         const focused = Window.activeFocusItem
+        if (activeFocus) {
+            if (_focusWasElsewhere) {
+                // Only a click gives the focus to a text.
+                ring = !(focused instanceof TextEdit)
+            }
+            _focusWasElsewhere = false
+        } else if (focused?.parent && !isInPopup(focused)) {
+            // Not a menu, another window, or the root item that has it while a menu closes. From those
+            // it comes back without a key.
+            _focusWasElsewhere = true
+        }
+
         let row = activeFocus ? focused : null
         while (row && row.parent !== contentItem) {
             row = row.parent
@@ -55,15 +85,38 @@ ListView {
             focused.forceActiveFocus(Qt.MouseFocusReason)
         }
     }
+    function isInPopup(item) {
+        while (item && item !== T.Overlay.overlay) {
+            item = item.parent
+        }
+        return item !== null
+    }
 
-    onActiveFocusChanged: {
-        followFocus()
+    // Whether enough of a message shows to see its ring: all of it, or some lines of a long one
+    function isInView(item) {
+        const visiblePart = Math.min(item.y + item.height, contentY + height) - Math.max(item.y, contentY)
+        return visiblePart >= Math.min(item.height, Kirigami.Units.gridUnit * 4) - 1
+    }
+
+    // The current message may be far away after scrolling.
+    function startInView() {
         const item = currentItem
-        if (activeFocus && (!item || item.y + item.height < contentY || item.y > contentY + height)) {
+        if (!item || item.y + item.height < contentY || item.y > contentY + height) {
             currentIndex = Math.max(0, indexAt(width / 2, contentY + height - 1))
         }
     }
+
+    onActiveFocusChanged: {
+        followFocus()
+        if (activeFocus) {
+            startInView()
+        }
+    }
     Keys.onPressed: event => {
+        const arrows = [Qt.Key_Up, Qt.Key_Down, Qt.Key_PageUp, Qt.Key_PageDown]
+        if (!ring && arrows.includes(event.key)) {
+            startInView()
+        }
         event.accepted = true
         switch (event.key) {
         case Qt.Key_Up: goTo(currentIndex + 1); break
@@ -76,8 +129,13 @@ ListView {
         case Qt.Key_Enter:
         case Qt.Key_Space:
         case Qt.Key_Menu:
-            if (currentItem) {
-                currentItem.openMenu()
+            if (ring && currentItem) {
+                if (isInView(currentItem)) {
+                    currentItem.openMenu()
+                } else {
+                    // First show which message it is about.
+                    goTo(currentIndex)
+                }
             }
             break
         default: event.accepted = false
@@ -167,10 +225,6 @@ ListView {
         if (count > 0 && app.userAtBottom && !_awaitingLoadMore) {
             scheduleScrollToLatest(3)
         }
-        if (!app.messageListModel.loading && count > app.lastMessageCount) {
-            app.statusVisibleIndex = 0
-        }
-        app.lastMessageCount = count
     }
 
     onContentHeightChanged: {
@@ -191,6 +245,7 @@ ListView {
         function onSelectedConversationIdChanged() {
             // The motion belongs to the last conversation, and would leave the bottom of this one.
             messageList.cancelFlick()
+            messageList.ring = false
             messageList.currentIndex = 0
             messageList.scheduleScrollToLatest(4)
         }
@@ -252,8 +307,7 @@ ListView {
 
     delegate: MessageDelegate {
         app: messageList.app
-        current: messageList.activeFocus && ListView.isCurrentItem
-        onClicked: messageList.currentIndex = index
+        current: messageList.ring && messageList.activeFocus && ListView.isCurrentItem
         onQuoteClicked: id => messageList.showMessage(id)
     }
 }

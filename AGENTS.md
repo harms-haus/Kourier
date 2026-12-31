@@ -29,6 +29,7 @@ Look
 - On Wayland, `Screen.devicePixelRatio` is the next whole number. The real scale is `Window.window.devicePixelRatio`.
 - A pointer handler on a text item makes the text take every mouse button. For only a pointer shape there, use a `MouseArea` with `Qt.NoButton`.
 - A `ListView` gives the focus to its current row, and has `activeFocus` also when something inside a row has the focus.
+- The ring on a message (`ring` in `MessageListView.qml`) comes only from the keyboard. Enter needs it. While a menu closes, the root item of the window has the focus for a moment, so do not take that for a move of the user.
 - In an inline `sourceComponent`, `name: name` finds the property of the new object and not the id outside. Give the id another name.
 
 Security rules
