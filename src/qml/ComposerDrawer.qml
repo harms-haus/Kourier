@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Controls as Controls
+import QtQuick.Templates as T
 import org.kde.kirigami as Kirigami
 
 // What the "+" of the composer opens: a choice of things to add, or the GIF search.
@@ -8,6 +8,7 @@ Item {
     id: drawer
 
     required property var gifs
+    required property Theme theme
     // Room for the GIF search
     required property real maxHeight
     // "", "choices" or "gifs"
@@ -41,7 +42,7 @@ Item {
     }
 
     onPageChanged: if (page === "choices") {
-        file.forceActiveFocus()
+        file.forceActiveFocus(Qt.TabFocusReason)
     }
     Keys.onEscapePressed: dismissed()
 
@@ -51,22 +52,30 @@ Item {
         visible: drawer.page === "choices"
         spacing: Kirigami.Units.smallSpacing
 
-        Controls.Button {
+        PillButton {
             id: file
-            icon.name: "document-open"
+            theme: drawer.theme
+            fill: drawer.theme.colors.field
+            ink: drawer.theme.colors.text
+            display: T.AbstractButton.TextBesideIcon
+            icon.name: "mail-attachment"
             text: "File"
             onClicked: {
                 drawer.close()
                 drawer.fileRequested()
             }
-            Keys.onRightPressed: gif.forceActiveFocus()
+            Keys.onRightPressed: gif.forceActiveFocus(Qt.TabFocusReason)
         }
-        Controls.Button {
+        PillButton {
             id: gif
-            icon.name: "image-gif"
+            theme: drawer.theme
+            fill: drawer.theme.colors.field
+            ink: drawer.theme.colors.text
+            display: T.AbstractButton.TextBesideIcon
+            icon.name: "view-preview"
             text: "GIF"
             onClicked: drawer.page = "gifs"
-            Keys.onLeftPressed: file.forceActiveFocus()
+            Keys.onLeftPressed: file.forceActiveFocus(Qt.TabFocusReason)
         }
         Item {
             Layout.fillWidth: true
@@ -78,6 +87,7 @@ Item {
         active: drawer.page === "gifs"
         sourceComponent: GifView {
             gifs: drawer.gifs
+            theme: drawer.theme
             onBack: drawer.open()
             onChosen: url => {
                 drawer.close()

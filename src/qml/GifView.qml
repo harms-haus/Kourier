@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Controls as Controls
+import QtQuick.Templates as T
 import org.kde.kirigami as Kirigami
 
 // Finds a GIF. `gifs` is the source: `GifSearch`, or a stand-in in the tests.
@@ -8,6 +8,7 @@ ColumnLayout {
     id: view
 
     required property var gifs
+    required property Theme theme
     property bool editingKey: false
     readonly property bool needsKey: gifs.key_state === "missing"
     readonly property bool searchable: gifs.key_state === "saved" && !editingKey
@@ -17,9 +18,9 @@ ColumnLayout {
     signal chosen(string url)
 
     // Only after the user typed something. An empty field shows nothing.
-    function search() {
+    function find() {
         pause.stop()
-        const text = field.text.trim()
+        const text = search.text.trim()
         if (text === searched && gifs.problem.length === 0) {
             return
         }
@@ -36,7 +37,7 @@ ColumnLayout {
     Component.onCompleted: gifs.open()
     Component.onDestruction: gifs.close()
     onSearchableChanged: if (searchable) {
-        field.forceActiveFocus()
+        search.field.forceActiveFocus()
     }
 
     Connections {
@@ -62,61 +63,57 @@ ColumnLayout {
     Timer {
         id: pause
         interval: 600
-        onTriggered: view.search()
+        onTriggered: view.find()
     }
 
     RowLayout {
         Layout.fillWidth: true
         spacing: Kirigami.Units.smallSpacing
 
-        Controls.ToolButton {
+        PillButton {
+            theme: view.theme
             icon.name: "go-previous"
             text: "Back"
-            display: Controls.AbstractButton.IconOnly
             onClicked: view.editingKey ? view.editingKey = false : view.back()
         }
-        Kirigami.SearchField {
-            id: field
+        SearchPill {
+            id: search
+            theme: view.theme
             Layout.fillWidth: true
             visible: view.searchable
             // KLIPY asks for these words.
-            placeholderText: "Search KLIPY"
-            focusSequence: ""
+            hint: "Search KLIPY"
             onTextChanged: pause.restart()
-            Keys.onReturnPressed: view.search()
-            Keys.onEnterPressed: view.search()
+            Keys.onReturnPressed: view.find()
+            Keys.onEnterPressed: view.find()
             Keys.onDownPressed: grid.forceActiveFocus()
         }
-        Kirigami.Heading {
+        Text {
             Layout.fillWidth: true
             visible: !view.searchable
-            level: 3
             text: "GIF search"
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            font: view.theme.titleFont
+            color: view.theme.colors.text
         }
-        Controls.ToolButton {
+        PillButton {
+            theme: view.theme
             visible: view.searchable
             icon.name: "configure"
             text: "KLIPY key"
-            display: Controls.AbstractButton.IconOnly
+            toolTip: "Change or remove the KLIPY key"
             onClicked: view.editingKey = true
-            Controls.ToolTip.text: "Change or remove the KLIPY key"
-            Controls.ToolTip.visible: hovered
-            Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
         }
     }
 
-    Kirigami.InlineMessage {
+    WarningNote {
         Layout.fillWidth: true
+        theme: view.theme
         visible: view.gifs.problem.length > 0
-        type: Kirigami.MessageType.Warning
-        // It shows rich text, and the keyring can add its own words.
-        text: view.gifs.problem.replace(/</g, "\u2039")
-        actions: Kirigami.Action {
-            text: "Try again"
-            icon.name: "view-refresh"
-            visible: view.gifs.key_state === "unknown"
-            onTriggered: view.gifs.open()
-        }
+        text: view.gifs.problem
+        action: view.gifs.key_state === "unknown" ? "Try again" : ""
+        onTriggered: view.gifs.open()
     }
 
     Loader {
@@ -125,110 +122,123 @@ ColumnLayout {
         visible: active
         sourceComponent: GifKeyForm {
             gifs: view.gifs
+            theme: view.theme
             onFinished: view.editingKey = false
         }
     }
 
-    Controls.ScrollView {
+    GridView {
+        id: grid
+
+        // For the scroll bar
+        readonly property real barSpace: Kirigami.Units.largeSpacing
+        readonly property int columns: Math.max(2, Math.floor((width - barSpace) / (Kirigami.Units.gridUnit * 6)))
+
         Layout.fillWidth: true
         Layout.fillHeight: true
         visible: view.searchable
+        model: results
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        cellWidth: Math.floor((width - barSpace) / columns)
+        cellHeight: cellWidth
+        // Each animation on screen keeps a frame or two in memory.
+        cacheBuffer: 0
+        keyNavigationEnabled: true
+        activeFocusOnTab: count > 0
+        onAtYEndChanged: loadMore()
+        // One page may not fill a wide window.
+        onCountChanged: Qt.callLater(loadMore)
 
-        GridView {
-            id: grid
+        function loadMore() {
+            forceLayout()
+            if (atYEnd && count > 0) {
+                view.gifs.load_more()
+            }
+        }
+        Keys.onReturnPressed: view.gifs.choose(currentIndex)
+        Keys.onEnterPressed: view.gifs.choose(currentIndex)
+        Keys.onSpacePressed: view.gifs.choose(currentIndex)
 
-            readonly property int columns: Math.max(2, Math.floor(width / (Kirigami.Units.gridUnit * 6)))
+        T.ScrollBar.vertical: ThinScrollBar {
+            theme: view.theme
+        }
+        Kirigami.WheelHandler {
+            target: grid
+        }
 
-            model: results
-            clip: true
-            cellWidth: Math.floor(width / columns)
-            cellHeight: cellWidth
-            // Each animation on screen keeps a frame or two in memory.
-            cacheBuffer: 0
-            keyNavigationEnabled: true
-            onAtYEndChanged: loadMore()
-            // One page may not fill a wide window.
-            onCountChanged: Qt.callLater(loadMore)
+        delegate: Item {
+            id: cell
+            required property int index
+            required property string title
+            required property string url
+            required property bool failed
 
-            function loadMore() {
-                forceLayout()
-                if (atYEnd && count > 0) {
-                    view.gifs.load_more()
+            width: grid.cellWidth
+            height: grid.cellHeight
+
+            Accessible.role: Accessible.Button
+            Accessible.name: cell.title
+            Accessible.onPressAction: view.gifs.choose(cell.index)
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: Kirigami.Units.smallSpacing / 2
+                color: view.theme.colors.field
+                clip: true
+
+                // The backend lets only small GIF files through. One frame at a time.
+                AnimatedImage {
+                    id: picture
+                    anchors.fill: parent
+                    source: cell.url
+                    cache: false
+                    asynchronous: true
+                    fillMode: Image.PreserveAspectCrop
+                    // An item stays visible when its window goes to the tray.
+                    playing: Window.visibility !== Window.Hidden && Window.visibility !== Window.Minimized
+                }
+                Kirigami.Icon {
+                    anchors.centerIn: parent
+                    width: Kirigami.Units.iconSizes.medium
+                    height: width
+                    visible: cell.failed || picture.status !== Image.Ready
+                    source: cell.failed ? "image-missing" : "image-x-generic"
+                    color: view.theme.colors.subtleText
+                    isMask: true
                 }
             }
-            Keys.onReturnPressed: view.gifs.choose(currentIndex)
-            Keys.onEnterPressed: view.gifs.choose(currentIndex)
-            Keys.onSpacePressed: view.gifs.choose(currentIndex)
-
-            delegate: Item {
-                id: cell
-                required property int index
-                required property string title
-                required property string url
-                required property bool failed
-
-                width: grid.cellWidth
-                height: grid.cellHeight
-
-                Accessible.role: Accessible.Button
-                Accessible.name: cell.title
-                Accessible.onPressAction: view.gifs.choose(cell.index)
-
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: Kirigami.Units.smallSpacing / 2
-                    color: Kirigami.Theme.alternateBackgroundColor
-                    clip: true
-
-                    // The backend lets only small GIF files through. One frame at a time.
-                    AnimatedImage {
-                        id: picture
-                        anchors.fill: parent
-                        source: cell.url
-                        cache: false
-                        asynchronous: true
-                        fillMode: Image.PreserveAspectCrop
-                        // An item stays visible when its window goes to the tray.
-                        playing: Window.visibility !== Window.Hidden && Window.visibility !== Window.Minimized
-                    }
-                    Kirigami.Icon {
-                        anchors.centerIn: parent
-                        width: Kirigami.Units.iconSizes.medium
-                        height: width
-                        visible: cell.failed || picture.status !== Image.Ready
-                        source: cell.failed ? "image-missing" : "image-x-generic"
-                        opacity: 0.5
-                    }
-                }
-                Rectangle {
-                    anchors.fill: parent
-                    color: "transparent"
-                    border.color: Kirigami.Theme.highlightColor
-                    border.width: 2
-                    visible: mouse.containsMouse || (grid.activeFocus && grid.currentIndex === cell.index)
-                }
-                MouseArea {
-                    id: mouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        grid.currentIndex = cell.index
-                        view.gifs.choose(cell.index)
-                    }
+            Rectangle {
+                anchors.fill: parent
+                color: "transparent"
+                border.color: view.theme.colors.accent
+                border.width: view.theme.focusWidth
+                visible: mouse.containsMouse || (grid.activeFocus && grid.currentIndex === cell.index)
+            }
+            MouseArea {
+                id: mouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    grid.currentIndex = cell.index
+                    view.gifs.choose(cell.index)
                 }
             }
+        }
 
-            Kirigami.PlaceholderMessage {
-                anchors.centerIn: parent
-                width: parent.width - Kirigami.Units.gridUnit * 4
-                visible: grid.count === 0 && !view.gifs.busy && view.gifs.problem.length === 0
-                text: view.searched.length > 0 ? "No GIFs found" : "Type what you are looking for"
-            }
-            Controls.BusyIndicator {
-                anchors.centerIn: parent
-                visible: running
-                running: view.gifs.busy
+        EmptyNote {
+            anchors.centerIn: parent
+            width: parent.width - Kirigami.Units.gridUnit * 2
+            theme: view.theme
+            visible: grid.count === 0 && !view.gifs.busy && view.gifs.problem.length === 0
+            text: view.searched.length > 0 ? "No GIFs found" : "Type what you are looking for"
+        }
+        Loader {
+            anchors.centerIn: parent
+            active: view.gifs.busy
+            sourceComponent: Spinner {
+                theme: view.theme
             }
         }
     }
@@ -238,10 +248,11 @@ ColumnLayout {
         visible: !view.searchable
     }
 
-    Controls.Label {
+    Text {
         Layout.alignment: Qt.AlignRight
         text: "Powered by KLIPY"
-        font: Kirigami.Theme.smallFont
-        opacity: 0.7
+        textFormat: Text.PlainText
+        font: view.theme.captionFont
+        color: view.theme.colors.subtleText
     }
 }

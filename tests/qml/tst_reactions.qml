@@ -42,7 +42,7 @@ TestCase {
                 is_start_of_day: false, media_url: "", media_state: "ready", thumbnail_url: "", mime_type: "",
                 media_width: 0, media_height: 0, transport_type: 4, section_date: "Today", time: "12:04",
                 status: "received", reply_to: "", reply_name: "", reply_text: "", link_url: "", link_host: "",
-                link_title: "", link_text: "", link_image: "", reactions: ""
+                link_title: "", link_text: "", link_image: "", reactions: "", group_place: "alone"
             }, extra))
         }
     }
@@ -80,10 +80,24 @@ TestCase {
 
     function openBar(id) {
         const message = find(win.pageStack, item => item.message_id === (id || "2"))
-        const button = find(message, item => item.text === "React")
-        mouseClick(button)
+        mouseClick(reactButton(message))
         tryVerify(() => win.reactionBar.opened)
         return win.reactionBar
+    }
+
+    function bubble(message) {
+        return find(message, item => item.textBelowMedia !== undefined)
+    }
+
+    // It is only there while the pointer is on the message.
+    function reactButton(message) {
+        const box = bubble(message)
+        const at = box.mapToItem(win.contentItem, box.width / 2, box.height / 2)
+        mouseMove(win.contentItem, at.x, at.y)
+        let button = null
+        tryVerify(() => button = find(message, item => item.text === "React" && item.clicked !== undefined))
+        waitForRendering(win.contentItem) // Then it has its place.
+        return button
     }
 
     // Past the moment in which clicks do not count
@@ -134,7 +148,7 @@ TestCase {
 
     function test_the_menu_gives_the_bar_the_keyboard() {
         const message = find(win.pageStack, item => item.message_id === "2")
-        mouseClick(find(message, item => item.text === "React").parent.parent, 60, 5, Qt.RightButton)
+        mouseClick(bubble(message), 20, 5, Qt.RightButton)
         const entry = () => find(overlay(), item => item.text === "React…")
         tryVerify(entry)
         settle()
@@ -147,7 +161,7 @@ TestCase {
     }
 
     function test_a_double_click_on_plus_sends_nothing_data() {
-        return [0, 100, 180, 300].map(gap => ({ tag: gap + " ms", gap: gap }))
+        return [0, 100, 180, 300, 390].map(gap => ({ tag: gap + " ms", gap: gap }))
     }
 
     function test_a_double_click_on_plus_sends_nothing(data) {
@@ -188,15 +202,16 @@ TestCase {
 
     // With a real click on the button or on the entry in the menu, and one more on the same spot
     function doubleClickReact(message, menu) {
-        const button = find(message, item => item.text === "React")
-        let target = button
+        let target
         if (menu) {
-            // The visible part of a tall message is at the height of the button.
-            const bubble = Array.from(button.parent.parent.children).find(item => item.border !== undefined)
-            const y = button.mapToItem(bubble, 0, button.height / 2).y
-            mouseClick(bubble, bubble.width / 2, y, Qt.RightButton)
-            tryVerify(() => target = find(overlay(), item => item.text === "React…"))
-            wait(250)
+            const box = bubble(message)
+            mouseClick(box, box.width / 2, box.height / 2, Qt.RightButton)
+            tryVerify(() => win.messageMenu.opened)
+            // The entries get their places with the next frame.
+            waitForPolish(win)
+            target = find(overlay(), item => item.text === "React…")
+        } else {
+            target = reactButton(message)
         }
         const at = bounds(target)
         const spot = Qt.point(Math.round(at.left + at.width / 2), Math.round(at.top + at.height / 2))
@@ -208,9 +223,9 @@ TestCase {
         const near = Application.styleHints.startDragDistance
         const distance = gap(shown, menu ? Qt.rect(spot.x, spot.y, 0, 0) : at)
         verify(menu ? distance > 0 && distance <= near + 1 : Math.abs(distance) < 1, "touches what was clicked: " + distance)
-        wait(150)
+        wait(40)
         mouseClick(overlay(), spot.x, spot.y)
-        wait(50)
+        wait(20)
         return bar.visible
     }
 
@@ -243,11 +258,12 @@ TestCase {
         const area = find(win.pageStack, item => item.indexAt !== undefined && item.model === win.messageListModel)
         const visibleOnes = () => Array.from({ length: 16 }, (_, i) => find(area, item => item.message_id === String(i)))
             .filter(message => {
-                const button = message && find(message, item => item.text === "React")
-                const y = button ? button.mapToItem(area, 0, button.height / 2).y : -1
+                const box = message && bubble(message)
+                const y = box ? box.mapToItem(area, 0, box.height / 2).y : -1
                 return y > 0 && y < area.height
             })
-        tryVerify(() => visibleOnes().length > 0)
+        wait(200) // The list goes to the newest message in a few steps.
+        verify(visibleOnes().length > 0)
         for (const count of [7, 16, 24, 40, 64]) {
             store.bar = [].concat(...Emoji.groups().map(g => g.emoji)).slice(0, count).map(e => e.emoji).join(" ")
             const shown = visibleOnes()

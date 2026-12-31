@@ -9,16 +9,17 @@ mod send;
 
 use std::collections::HashMap;
 
+use core::ops::Range;
 use core::pin::Pin;
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::QString;
 use kourier_backend::model::{Message, Person};
-use kourier_backend::{CancelToken, Cursor, LinkPreview};
+use kourier_backend::{CancelToken, Cursor, LinkPreview, Place};
 
 use super::utils::{file_url, format_human_message_time, format_section_date};
 use crate::ffi::{self, QHash_i32_QByteArray, QModelIndex, QVariant};
 
-const ROLES: [&str; 30] = [
+const ROLES: [&str; 31] = [
     "body",
     "from_me",
     "transport_type",
@@ -49,6 +50,7 @@ const ROLES: [&str; 30] = [
     "link_title",
     "link_text",
     "link_image",
+    "group_place",
 ];
 /// How many conversations to keep in memory.
 const CACHED: usize = 10;
@@ -223,6 +225,7 @@ impl ffi::MessageList {
                     _ => QVariant::from(&link.image.as_deref().map(file_url).unwrap_or_default()),
                 }
             }
+            30 => text(self.place(row).as_str()),
             _ => QVariant::default(),
         }
     }
@@ -234,17 +237,18 @@ impl ffi::MessageList {
         self.people.get(&m.sender_id).map_or(&m.sender_name, |p| &p.name)
     }
 
-    /// Groups name the sender above the first of their messages in a row.
+    /// Where a message is among those that the same person sent in a row.
+    fn place(&self, row: usize) -> Place {
+        let message = |row: usize| self.items.get(row).map(|i| &i.message);
+        let day = |m: &Message| format_section_date(m.timestamp);
+        let newer = row.checked_sub(1).and_then(message);
+        Place::of(message(row + 1), &self.items[row].message, newer, |a, b| day(a) == day(b))
+    }
+
+    /// A conversation with several people names the sender above the first of their messages in a row.
     fn shows_sender(&self, row: usize) -> bool {
         let m = &self.items[row].message;
-        let day = |m: &Message| format_section_date(m.timestamp);
-        self.is_group
-            && !m.from_me
-            && !m.is_notice
-            && self.items.get(row + 1).is_none_or(|older| {
-                let older = &older.message;
-                older.is_notice || older.sender_id != m.sender_id || day(older) != day(m)
-            })
+        self.is_group && !m.from_me && !m.is_notice && self.place(row).is_start()
     }
 
     pub fn role_names(&self) -> QHash_i32_QByteArray {
@@ -283,7 +287,7 @@ impl ffi::MessageList {
         let id = item.message.id.clone();
         self.as_mut().rust_mut().items.insert(row, item);
         self.as_mut().end_insert_rows();
-        self.as_mut().newer_neighbour_changed(row);
+        self.as_mut().neighbours_changed(row..row + 1);
         self.quotes_changed(&id);
     }
 
@@ -291,7 +295,7 @@ impl ffi::MessageList {
         self.as_mut().begin_remove_rows(&QModelIndex::default(), row as i32, row as i32);
         let removed = self.as_mut().rust_mut().items.remove(row);
         self.as_mut().end_remove_rows();
-        self.as_mut().newer_neighbour_changed(row);
+        self.as_mut().neighbours_changed(row..row);
         self.quotes_changed(&removed.message.id);
     }
 
@@ -304,10 +308,13 @@ impl ffi::MessageList {
         }
     }
 
-    /// Whether a message shows a date depends on the next older one.
-    fn newer_neighbour_changed(self: Pin<&mut Self>, row: usize) {
-        if row > 0 {
-            self.row_changed(row - 1);
+    /// The messages on both sides of `rows` show a date, a name or a tight corner because of them.
+    fn neighbours_changed(mut self: Pin<&mut Self>, rows: Range<usize>) {
+        if rows.start > 0 {
+            self.as_mut().row_changed(rows.start - 1);
+        }
+        if rows.end < self.items.len() {
+            self.row_changed(rows.end);
         }
     }
 

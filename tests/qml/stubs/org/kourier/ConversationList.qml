@@ -10,6 +10,14 @@ ListModel {
 
     function watch() {}
     function load_more() {}
+    function row_of(id) {
+        for (let row = 0; row < count; row++) {
+            if (get(row).conversation_id === id) {
+                return row
+            }
+        }
+        return -1
+    }
     function apply_filter(filter) {}
     function mark_conversation_read(id) { read.push(id) }
     function update_preview(id, preview) {}

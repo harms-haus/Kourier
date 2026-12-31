@@ -25,7 +25,7 @@ TestCase {
         home = parent
         parent = win.contentItem
         win.openConversation("a", "Ann")
-        composer = find(win.pageStack, item => item.app === win)
+        composer = find(win.pageStack, item => item.emojiRequested !== undefined)
         field = find(composer, item => item.placeholderText === "Type a message…")
         gifs = composer.gifs
         waitForRendering(win.contentItem)
@@ -319,7 +319,7 @@ TestCase {
         openGifs()
         gifs.key_state = "unknown"
         gifs.problem = "The keyring did not work: <img src=x>."
-        tryVerify(() => find(composer, item => item.text === "The keyring did not work: \u2039img src=x>."))
+        tryVerify(() => find(composer, item => item.text === "The keyring did not work: <img src=x>." && item.textFormat === Text.PlainText))
         verify(!search())
     }
 

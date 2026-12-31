@@ -1,5 +1,5 @@
 import QtQuick
-import QtQuick.Controls as Controls
+import QtQuick.Templates as T
 import org.kde.kirigami as Kirigami
 import "emoji.js" as Emoji
 
@@ -50,9 +50,15 @@ SteadyPopup {
         y = above > below ? spot.top - height : spot.bottom
     }
 
-    parent: Controls.Overlay.overlay
     padding: Kirigami.Units.smallSpacing
-    margins: Kirigami.Units.smallSpacing
+    background: Rectangle {
+        radius: Math.min(height / 2, picker.theme.panelRadius)
+        color: picker.theme.colors.popup
+        border.width: 1
+        border.color: picker.theme.colors.line
+    }
+    implicitWidth: contentWidth + leftPadding + rightPadding
+    implicitHeight: contentHeight + topPadding + bottomPadding
     // A closing popup gives the focus back at its very end. The full picker opens after that.
     exit: null
 
@@ -107,7 +113,8 @@ SteadyPopup {
             clip: true
             model: picker.list
 
-            Controls.ScrollBar.vertical: Controls.ScrollBar {
+            T.ScrollBar.vertical: ThinScrollBar {
+                theme: picker.theme
                 parent: bar
                 x: grid.width
                 height: bar.height - bar.cell
@@ -120,6 +127,7 @@ SteadyPopup {
 
                 width: bar.cell
                 height: bar.cell
+                theme: picker.theme
                 emoji: modelData
                 name: "React with " + Emoji.nameOf(modelData)
                 current: bar.activeFocus && bar.current === index
@@ -132,6 +140,7 @@ SteadyPopup {
             y: (bar.shownRows - 1) * bar.cell
             width: bar.cell
             height: bar.cell
+            theme: picker.theme
             name: "More emoji"
             current: bar.activeFocus && bar.current === bar.count
             onClicked: bar.choose(bar.count)
@@ -141,10 +150,14 @@ SteadyPopup {
                 width: Kirigami.Units.iconSizes.small
                 height: width
                 source: "list-add"
+                color: picker.theme.colors.text
+                isMask: true
             }
-            Controls.ToolTip.text: "More emoji"
-            Controls.ToolTip.visible: hovered
-            Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
+            Tip {
+                theme: picker.theme
+                text: "More emoji"
+                shown: parent.hovered
+            }
         }
     }
 

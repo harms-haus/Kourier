@@ -1,52 +1,45 @@
 import QtQuick
-import QtQuick.Layouts
-import QtQuick.Controls as Controls
-import org.kde.kirigami as Kirigami
 
 // The message that another one answers.
-RowLayout {
+Rectangle {
     id: quote
 
+    required property Theme theme
     property string name
     property string body
-    property color textColor: Kirigami.Theme.textColor
+    property color ink: theme.colors.text
 
     signal clicked()
 
-    // The bar would stretch the row otherwise.
-    Layout.fillHeight: false
-    spacing: Kirigami.Units.smallSpacing
+    implicitWidth: Math.max(nameLabel.implicitWidth, bodyLabel.implicitWidth) + theme.bubblePadding * 2
+    implicitHeight: column.implicitHeight + theme.bubblePadding
+    radius: theme.cardRadius
 
-    Rectangle {
-        Layout.fillHeight: true
-        Layout.preferredWidth: 3
-        radius: 1
-        color: quote.textColor
-        opacity: 0.5
-    }
+    Column {
+        id: column
+        anchors.verticalCenter: parent.verticalCenter
+        x: quote.theme.bubblePadding
+        width: parent.width - x * 2
 
-    ColumnLayout {
-        Layout.fillWidth: true
-        spacing: 0
-
-        Controls.Label {
-            Layout.fillWidth: true
+        Text {
+            id: nameLabel
+            width: parent.width
             text: quote.name
             textFormat: Text.PlainText
-            color: quote.textColor
-            font.bold: true
-            font.pixelSize: bodyLabel.fontInfo.pixelSize
+            color: quote.ink
+            font.family: quote.theme.captionFont.family
+            font.pointSize: quote.theme.captionFont.pointSize
+            font.weight: Font.DemiBold
             elide: Text.ElideRight
             visible: text.length > 0
         }
-        Controls.Label {
+        Text {
             id: bodyLabel
-            Layout.fillWidth: true
+            width: parent.width
             text: quote.body
             textFormat: Text.PlainText
-            color: quote.textColor
-            opacity: 0.8
-            font: Kirigami.Theme.smallFont
+            color: quote.ink
+            font: quote.theme.captionFont
             wrapMode: Text.Wrap
             maximumLineCount: 2
             elide: Text.ElideRight

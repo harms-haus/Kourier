@@ -82,6 +82,12 @@ impl ffi::ConversationList {
         roles
     }
 
+    /// The row of a conversation, or -1.
+    pub fn row_of(&self, conversation_id: &QString) -> i32 {
+        let id = conversation_id.to_string();
+        self.shown.iter().position(|c| c.id == id).map_or(-1, |row| row as i32)
+    }
+
     /// Follows the connection from now on. Call once.
     pub fn watch(self: Pin<&mut Self>) {
         let ui = self.qt_thread();

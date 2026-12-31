@@ -5,6 +5,7 @@ import org.kde.kirigami as Kirigami
 Rectangle {
     id: cell
 
+    required property Theme theme
     property alias emoji: label.text
     property string name
     // The keyboard is here.
@@ -16,12 +17,11 @@ Rectangle {
 
     implicitWidth: Kirigami.Units.gridUnit * 2
     implicitHeight: implicitWidth
-    radius: Kirigami.Units.cornerRadius
-    color: chosen || hovered || mouse.pressed
-        ? Qt.alpha(Kirigami.Theme.highlightColor, mouse.pressed ? 0.45 : 0.25)
-        : "transparent"
+    radius: theme.tipRadius
+    color: mouse.pressed ? theme.colors.pressed(theme.colors.text) : chosen ? theme.colors.selected
+        : hovered ? theme.colors.hover(theme.colors.text) : "transparent"
     border.width: current ? 2 : 0
-    border.color: Kirigami.Theme.highlightColor
+    border.color: chosen ? theme.colors.selectedInk : theme.colors.accent
 
     Accessible.role: Accessible.Button
     Accessible.name: name
@@ -30,7 +30,7 @@ Rectangle {
     Text {
         id: label
         anchors.centerIn: parent
-        color: Kirigami.Theme.textColor
+        color: cell.theme.colors.text
         textFormat: Text.PlainText
         font.family: Kirigami.Theme.defaultFont.family
         font.pixelSize: Math.round(Math.min(cell.width, cell.height) * 0.68)

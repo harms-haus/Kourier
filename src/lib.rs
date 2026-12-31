@@ -144,6 +144,9 @@ mod ffi {
         fn load_more(self: Pin<&mut ConversationList>);
 
         #[qinvokable]
+        fn row_of(self: &ConversationList, conversation_id: &QString) -> i32;
+
+        #[qinvokable]
         fn apply_filter(self: Pin<&mut ConversationList>, filter: &QString);
 
         #[qinvokable]

@@ -1,9 +1,6 @@
 import QtCore
 import QtQuick
-import QtQuick.Layouts
-import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
-import QtQuick.Dialogs
 import org.kourier
 import Qt.labs.platform as Platform
 import "text.js" as TextTools
@@ -50,7 +47,9 @@ Kirigami.ApplicationWindow {
 
     title: selectedConversationName.length > 0 ? selectedConversationName + " — Kourier" : "Kourier"
 
-    minimumWidth: Kirigami.Units.gridUnit * 25
+    color: theme.colors.background
+
+    minimumWidth: Kirigami.Units.gridUnit * 20
     minimumHeight: Kirigami.Units.gridUnit * 20
     width: Kirigami.Units.gridUnit * 55
     height: Kirigami.Units.gridUnit * 35
@@ -60,7 +59,7 @@ Kirigami.ApplicationWindow {
     readonly property AppState appState: AppState {}
     readonly property ConversationList conversationList: ConversationList {}
     readonly property MessageList messageListModel: MessageList {
-        link_previews: settings.linkPreviews
+        link_previews: root.settings.linkPreviews
         onLink_previewsChanged: {
             if (!link_previews) {
                 stop_link_previews()
@@ -68,14 +67,21 @@ Kirigami.ApplicationWindow {
         }
     }
 
-    Settings {
-        id: settings
+    readonly property Settings settings: Settings {
         location: StandardPaths.writableLocation(StandardPaths.GenericConfigLocation) + "/kourierrc"
         property bool linkPreviews: true
+        // "google" or "system", see Theme.qml
+        property string colors: "google"
+    }
+
+    readonly property Theme theme: Theme {
+        choice: root.settings.colors
     }
 
     property string selectedConversationId: ""
     property string selectedConversationName: ""
+    // { picture, colour, isGroup } for the header, or null
+    property var selectedPerson: null
     property string outgoingText: ""
     // The message being answered
     property string replyId: ""
@@ -98,7 +104,8 @@ Kirigami.ApplicationWindow {
         root.conversationList.mark_conversation_read(root.selectedConversationId)
     }
 
-    function openConversation(id, name) {
+    // `person` is what the header shows beside the name. See `ConversationItem`.
+    function openConversation(id, name, person) {
         if (id !== root.selectedConversationId) {
             root.drafts[root.selectedConversationId] = root.outgoingText
             stagedAttachments.clear()
@@ -114,6 +121,7 @@ Kirigami.ApplicationWindow {
             root.outgoingText = draft
         }
         root.selectedConversationName = name
+        root.selectedPerson = person || { picture: "", colour: "", isGroup: false }
         root.statusVisibleIndex = -1
         root.lastMessageCount = 0
         root.messageListModel.load(id)
@@ -132,6 +140,7 @@ Kirigami.ApplicationWindow {
     function closeConversation() {
         root.selectedConversationId = ""
         root.selectedConversationName = ""
+        root.selectedPerson = null
         root.outgoingText = ""
         root.cancelReply()
         root.drafts = {}
@@ -143,12 +152,18 @@ Kirigami.ApplicationWindow {
 
     readonly property EmojiStore emojiStore: EmojiStore {}
 
+    readonly property alias emojiPopup: emojiPopup
+    readonly property alias mediaViewer: mediaViewer
+    readonly property alias attachmentDialog: attachmentDialog
+
     EmojiPopup {
         id: emojiPopup
         store: root.emojiStore
+        theme: root.theme
     }
 
     readonly property ReactionPicker reactionBar: ReactionPicker {
+        theme: root.theme
         fullPicker: emojiPopup
         onPicked: (messageId, emoji) => root.react(messageId, emoji)
     }
@@ -159,9 +174,18 @@ Kirigami.ApplicationWindow {
         }
     }
 
-    // Kirigami shows notifications as rich text, and an error can quote a server.
+    readonly property MessageMenu messageMenu: MessageMenu {
+        app: root
+        theme: root.theme
+    }
+
+    readonly property Notices notices: Notices {
+        theme: root.theme
+    }
+
+    // `duration` is "short" or "long".
     function notify(text, duration) {
-        root.showPassiveNotification(text.replace(/</g, "\u2039"), duration)
+        root.notices.show(text, duration)
     }
 
     function replyTo(id, name, text) {
@@ -215,65 +239,8 @@ Kirigami.ApplicationWindow {
         typingDebounce.stop();
     }
 
-    // ── Global Drawer ────────────────────────────────────────────
-    globalDrawer: Kirigami.GlobalDrawer {
-        id: globalDrawer
-        
-        // The drawer needs at least one action or it might refuse to open
-        actions: [
-            Kirigami.Action {
-                text: "Kourier"
-                enabled: false
-            }
-        ]
-
-        footer: ColumnLayout {
-            spacing: 0
-            
-            Kirigami.Separator {
-                Layout.fillWidth: true
-            }
-
-            Controls.ItemDelegate {
-                Layout.fillWidth: true
-                text: "Refresh"
-                icon.name: "view-refresh"
-                onClicked: {
-                    globalDrawer.close()
-                    root.appState.activate()
-                }
-            }
-            Controls.CheckDelegate {
-                Layout.fillWidth: true
-                text: "Link previews"
-                icon.name: "link"
-                checked: settings.linkPreviews
-                onToggled: settings.linkPreviews = checked
-                Controls.ToolTip.text: "Kourier contacts each linked site when a message with a link is on screen."
-                Controls.ToolTip.visible: hovered
-                Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
-            }
-            Controls.ItemDelegate {
-                Layout.fillWidth: true
-                text: "Clear Cache"
-                icon.name: "edit-clear"
-                onClicked: {
-                    globalDrawer.close()
-                    root.appState.clear_cache()
-                    root.showPassiveNotification("Cache cleared", "short")
-                }
-            }
-            Controls.ItemDelegate {
-                Layout.fillWidth: true
-                text: "Log out"
-                icon.name: "system-log-out"
-                onClicked: {
-                    globalDrawer.close()
-                    root.closeConversation()
-                    root.appState.logout()
-                }
-            }
-        }
+    readonly property AppDrawer menu: AppDrawer {
+        app: root
     }
 
     // ── pageStack configuration ──────────────────────────────────
@@ -282,13 +249,10 @@ Kirigami.ApplicationWindow {
         columnView.columnResizeMode: root.pageStack.wideMode
             ? Kirigami.ColumnView.DynamicColumns
             : Kirigami.ColumnView.SingleColumn
-        globalToolBar {
-            style: Kirigami.ApplicationHeaderStyle.ToolBar
-            canContainHandles: true
-            showNavigationButtons: root.pageStack.currentIndex > 0
-                ? Kirigami.ApplicationHeaderStyle.ShowBackButton
-                : 0
-        }
+        // The line would also bring its own handle. Ours is `ColumnResizer`.
+        columnView.separatorVisible: false
+        // The pages have their own headers.
+        globalToolBar.style: Kirigami.ApplicationHeaderStyle.None
     }
 
     Component.onCompleted: {
@@ -302,369 +266,32 @@ Kirigami.ApplicationWindow {
     Component {
         id: welcomeComponent
 
-        Kirigami.Page {
-            title: "Welcome"
-
-            Kirigami.PlaceholderMessage {
-                anchors.centerIn: parent
-                width: parent.width - Kirigami.Units.gridUnit * 4
-
-                icon.source: "qrc:/svg/kourier.svg"
-                text: "Welcome to Kourier"
-                explanation: "An unofficial native KDE client for Google Messages."
-
-                helpfulAction: Kirigami.Action {
-                    icon.name: "system-log-in"
-                    text: "Log in"
-                    enabled: !appState.login_in_progress
-                    onTriggered: loginDialog.open()
-                }
-            }
+        WelcomePage {
+            app: root
+            onLoginRequested: loginDialog.open()
         }
     }
 
-    // ── Conversation list page ───────────────────────────────────
     Component {
         id: conversationListComponent
 
-        Kirigami.Page {
-            id: conversationListPage
-            title: "Conversations"
-            padding: 0
-
-            Kirigami.ColumnView.minimumWidth: Kirigami.Units.gridUnit * 16
-            Kirigami.ColumnView.maximumWidth: Kirigami.Units.gridUnit * 26
-            Kirigami.ColumnView.preferredWidth: Kirigami.Units.gridUnit * 22
-            Kirigami.ColumnView.interactiveResizeEnabled: true
-
-            // Search bar in the header
-            header: ColumnLayout {
-                spacing: 0
-
-                Controls.ToolBar {
-                    Layout.fillWidth: true
-                    contentItem: Kirigami.SearchField {
-                        placeholderText: "Search conversations…"
-                        onTextChanged: {
-                            root.pendingConversationFilter = text
-                            filterDebounce.restart()
-                        }
-                    }
-                }
-
-                Controls.Label {
-                    Layout.fillWidth: true
-                    Layout.margins: Kirigami.Units.smallSpacing
-                    text: root.appState.connection_status
-                    textFormat: Text.PlainText
-                    wrapMode: Text.WordWrap
-                    font: Kirigami.Theme.smallFont
-                    color: Kirigami.Theme.neutralTextColor
-                    visible: text.length > 0
-                }
-            }
-
-            // Conversation list
-            Controls.ScrollView {
-                anchors.fill: parent
-
-                ListView {
-                    id: conversationListView
-
-                    model: root.conversationList
-                    clip: true
-                    boundsBehavior: Flickable.StopAtBounds
-                    topMargin: Math.round(Kirigami.Units.smallSpacing / 2)
-                    reuseItems: true
-
-                    onAtYEndChanged: {
-                        if (atYEnd && count > 0 && !root.conversationList.loading) {
-                            root.conversationList.load_more()
-                        }
-                    }
-
-                    delegate: ConversationItem {
-                        width: conversationListView.width
-                        highlighted: conversation_id === root.selectedConversationId
-                        onClicked: root.openConversation(conversation_id, name)
-                    }
-
-                    Kirigami.PlaceholderMessage {
-                        anchors.centerIn: parent
-                        width: parent.width - Kirigami.Units.gridUnit * 4
-                        visible: conversationListView.count === 0 && !root.conversationList.loading
-                        text: root.pendingConversationFilter.length > 0
-                            ? "No conversations found"
-                            : "No conversations yet"
-                        icon.name: "dialog-messages"
-                    }
-
-                    Controls.BusyIndicator {
-                        anchors.centerIn: parent
-                        running: root.conversationList.loading && conversationListView.count === 0
-                        visible: running
-                    }
-                }
-            }
+        ConversationListPage {
+            app: root
         }
     }
 
-    // ── Conversation / message page ──────────────────────────────
     Component {
         id: conversationPageComponent
 
-        Kirigami.Page {
-            id: conversationPage
-            title: root.selectedConversationName.length > 0
-                ? root.selectedConversationName
-                : "Messages"
-            padding: 0
-
-            ColumnLayout {
-                anchors.fill: parent
-                spacing: 0
-
-                // Message list area
-                Item {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-
-                    ListView {
-                        id: messageList
-
-                        anchors.fill: parent
-                        anchors.margins: Kirigami.Units.largeSpacing
-                        anchors.rightMargin: Kirigami.Units.largeSpacing + Kirigami.Units.gridUnit
-                        model: root.messageListModel
-                        clip: true
-                        boundsBehavior: Flickable.StopAtBounds
-                        verticalLayoutDirection: ListView.BottomToTop
-                        spacing: Kirigami.Units.mediumSpacing
-                        reuseItems: false
-                        visible: !root.messageListModel.loading && root.selectedConversationId.length > 0
-
-                        // ── Load-more state ──
-                        property int _preLoadCount: 0
-                        property bool _awaitingLoadMore: false
-                        property bool _suppressLoadMore: false
-                        property int _scrollToLatestAttemptsRemaining: 0
-
-                        function scrollToLatestMessage() {
-                            if (count <= 0) {
-                                return
-                            }
-
-                            forceLayout()
-                            positionViewAtBeginning()
-                            positionViewAtIndex(0, ListView.End)
-                            root.userAtBottom = true
-                        }
-
-                        function scheduleScrollToLatest(attempts) {
-                            if (count <= 0 || !visible) {
-                                return
-                            }
-
-                            const retryCount = attempts === undefined ? 1 : attempts
-                            _scrollToLatestAttemptsRemaining = Math.max(
-                                _scrollToLatestAttemptsRemaining,
-                                retryCount
-                            )
-                            scrollTimer.restart()
-                        }
-
-                        function showMessage(id) {
-                            const row = root.messageListModel.row_of(id)
-                            if (row >= 0) {
-                                positionViewAtIndex(row, ListView.Center)
-                                root.userAtBottom = atYEnd
-                            }
-                        }
-
-                        function maybeLoadMore() {
-                            if (atYBeginning && !atYEnd && !_awaitingLoadMore && !_suppressLoadMore
-                                    && count > 0 && !root.messageListModel.loading && visible) {
-                                _preLoadCount = count
-                                root.messageListModel.load_more()
-                                // False when there is nothing older
-                                _awaitingLoadMore = root.messageListModel.loading_more
-                            }
-                        }
-
-                        // ── BottomToTop coordinate mapping (empirically verified) ──
-                        // atYEnd     = visual BOTTOM (newest messages, contentY ≈ -height)
-                        // atYBeginning = visual TOP (oldest messages, contentY ≈ originY)
-
-                        // ── Bottom tracking ──
-                        // Only set userAtBottom=FALSE here (safe: just shows button).
-                        // Setting TRUE from contentY changes causes feedback loops with media loading.
-                        onContentYChanged: {
-                            if (!atYEnd) {
-                                root.userAtBottom = false
-                            }
-                        }
-
-                        // userAtBottom=TRUE only on user-initiated scroll completion
-                        onMovementEnded: {
-                            root.userAtBottom = atYEnd
-
-                            // Trigger load_more when scrolled to visual top (oldest messages)
-                            maybeLoadMore()
-                        }
-
-                        onCountChanged: {
-                            // After load_more: Qt preserves viewport for appended items
-                            // via begin_insert_rows, so we just clear the flag
-                            if (_awaitingLoadMore && count > _preLoadCount && _preLoadCount > 0) {
-                                _awaitingLoadMore = false
-                                _preLoadCount = 0
-                                return
-                            }
-
-                            // Auto-scroll for new incoming messages only if at bottom
-                            if (count > 0 && root.userAtBottom && !_awaitingLoadMore) {
-                                scheduleScrollToLatest(3)
-                            }
-                            if (!root.messageListModel.loading && count > root.lastMessageCount) {
-                                root.statusVisibleIndex = 0
-                            }
-                            root.lastMessageCount = count
-                        }
-
-                        onContentHeightChanged: {
-                            if (root.userAtBottom && !_awaitingLoadMore && count > 0 && visible) {
-                                scheduleScrollToLatest(3)
-                            }
-                        }
-
-                        onHeightChanged: {
-                            if (root.userAtBottom && count > 0 && visible) {
-                                scheduleScrollToLatest(2)
-                            }
-                        }
-
-                        // When conversation loads, scroll to bottom and suppress load_more
-                        Connections {
-                            target: root.messageListModel
-                            function onLoading_moreChanged() {
-                                if (!root.messageListModel.loading_more) {
-                                    messageList._awaitingLoadMore = false
-                                }
-                            }
-                            function onLoadingChanged() {
-                                if (!root.messageListModel.loading && messageList.count > 0) {
-                                    root.userAtBottom = true
-                                    messageList._awaitingLoadMore = false
-                                    messageList._suppressLoadMore = true
-                                    suppressTimer.restart()
-                                    messageList.scheduleScrollToLatest(4)
-                                }
-                            }
-                        }
-
-                        // Suppress load_more for 1s after conversation load
-                        Timer {
-                            id: suppressTimer
-                            interval: 1000
-                            onTriggered: messageList._suppressLoadMore = false
-                        }
-
-                        Timer {
-                            id: scrollTimer
-                            interval: 16
-                            repeat: false
-                            onTriggered: {
-                                messageList.scrollToLatestMessage()
-
-                                if (messageList._scrollToLatestAttemptsRemaining > 1) {
-                                    messageList._scrollToLatestAttemptsRemaining -= 1
-                                    scrollTimer.restart()
-                                } else {
-                                    messageList._scrollToLatestAttemptsRemaining = 0
-                                }
-                            }
-                        }
-
-                        Controls.ScrollBar.vertical: Controls.ScrollBar {
-                            policy: Controls.ScrollBar.AsNeeded
-                        }
-
-                        delegate: MessageDelegate {
-                            onQuoteClicked: id => messageList.showMessage(id)
-                        }
-                    }
-
-                    // Loading indicator for older messages
-                    Controls.BusyIndicator {
-                        anchors.top: parent.top
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        anchors.topMargin: Kirigami.Units.largeSpacing
-                        running: root.messageListModel.loading_more
-                        visible: running
-                        z: 1
-                    }
-
-                    // Jump-to-bottom button
-                    Controls.RoundButton {
-                        anchors.bottom: parent.bottom
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        anchors.bottomMargin: Kirigami.Units.largeSpacing
-                        icon.name: "go-down"
-                        visible: !root.userAtBottom && messageList.visible && messageList.count > 0
-                        onClicked: {
-                            messageList.scrollToLatestMessage()
-                        }
-                        z: 1
-                    }
-
-                    Controls.BusyIndicator {
-                        anchors.centerIn: parent
-                        running: root.messageListModel.loading
-                        visible: running
-                    }
-
-                    Kirigami.PlaceholderMessage {
-                        anchors.centerIn: parent
-                        width: parent.width - Kirigami.Units.gridUnit * 4
-                        visible: root.selectedConversationId.length === 0 && !root.messageListModel.loading
-                        text: "Select a conversation"
-                        explanation: "Choose a conversation from the list to view messages."
-                        icon.name: "dialog-messages"
-                    }
-                }
-
-                // Separator above the send bar
-                Kirigami.Separator {
-                    Layout.fillWidth: true
-                    visible: root.selectedConversationId.length > 0
-                }
-
-                Composer {
-                    id: composer
-                    Layout.fillWidth: true
-                    Layout.fillHeight: false
-                    app: root
-                    attachments: stagedAttachments
-                    visible: root.selectedConversationId.length > 0 && !root.messageListModel.loading
-                    onFileRequested: attachmentDialog.open()
-                    onGifChosen: url => attachmentDialog.stage(url)
-                    onEmojiRequested: anchor => emojiPopup.choose(anchor, emoji => {
-                        root.emojiStore.noteUsed(emoji)
-                        composer.insert(emoji)
-                    }, { alignRight: true, staysOpen: true })
-
-                    Connections {
-                        target: root
-                        function onReplyStarted() {
-                            composer.focusField()
-                        }
-                    }
-                }
-            }
+        ConversationPage {
+            app: root
         }
     }
 
-    // ── Message bubble delegate extracted to MessageDelegate.qml ──
+    function searchConversations(text) {
+        root.pendingConversationFilter = text
+        filterDebounce.restart()
+    }
 
     // ── Filter debounce timer ────────────────────────────────────
     Timer {
@@ -685,11 +312,13 @@ Kirigami.ApplicationWindow {
     LoginDialog {
         id: loginDialog
         appState: root.appState
+        theme: root.theme
     }
 
-    // ── Media Viewer Dialog ──
-    MediaViewerDialog {
-        id: mediaViewerDialog
+    // ── Media viewer ──
+    MediaViewer {
+        id: mediaViewer
+        app: root
     }
 
     // ── Attachment Dialog ──
@@ -764,7 +393,7 @@ Kirigami.ApplicationWindow {
         }
 
         function onMedia_ready(url, mimeType) {
-            mediaViewerDialog.show(url, mimeType)
+            mediaViewer.show(url, mimeType)
         }
 
         function onThumbnail_ready(fileUrl, thumbnailUrl) {

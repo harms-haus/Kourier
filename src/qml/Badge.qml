@@ -1,6 +1,7 @@
 import QtQuick
 import org.kde.kirigami as Kirigami
 import org.kde.kirigamiaddons.components as Components
+import "colors.js" as Colors
 
 // A person's picture, or their initials on their color. Groups and bare numbers get an icon.
 Item {
@@ -24,8 +25,7 @@ Item {
         radius: width / 2
         color: badge.colour.length > 0 ? badge.colour : Components.NameUtils.colorsFromString(badge.name)
 
-        readonly property color ink: Kirigami.ColorUtils.brightnessForColor(color) === Kirigami.ColorUtils.Light
-            ? "black" : "white"
+        readonly property color ink: Colors.inkOn(color)
 
         Text {
             anchors.centerIn: parent
@@ -35,27 +35,28 @@ Item {
             font.pixelSize: Math.round(badge.height * 0.42)
             visible: badge.hasInitials
         }
-        Kirigami.Icon {
+        Loader {
             anchors.centerIn: parent
-            width: Math.round(badge.width * 0.6)
-            height: width
-            source: badge.isGroup ? "group" : "user"
-            isMask: true
-            color: circle.ink
-            visible: !badge.hasInitials
+            active: !badge.hasInitials
+            sourceComponent: Kirigami.Icon {
+                implicitWidth: Math.round(badge.width * 0.6)
+                implicitHeight: implicitWidth
+                source: badge.isGroup ? "group" : "user"
+                isMask: true
+                color: circle.ink
+            }
         }
     }
 
     // Not Components.Avatar, which scales thin pictures up. See SafeImage.
-    SafeImage {
+    Loader {
         anchors.fill: parent
-        source: badge.picture
-        bound: 200
-        crop: true
-        visible: badge.picture.length > 0
-        layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software
-        layer.effect: Kirigami.ShadowedTexture {
-            radius: badge.width / 2
+        active: badge.picture.length > 0
+        sourceComponent: SafeImage {
+            source: badge.picture
+            bound: 200
+            crop: true
+            radius: width / 2
         }
     }
 }

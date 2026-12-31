@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Controls as Controls
+import QtQuick.Templates as T
 import org.kde.kirigami as Kirigami
 import "emoji.js" as Emoji
 
@@ -9,6 +9,7 @@ ColumnLayout {
     id: editor
 
     required property EmojiStore store
+    required property Theme theme
 
     // Room for the emoji. More of them scroll.
     required property real maxHeight
@@ -70,28 +71,40 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
 
-        Controls.Label {
+        Text {
             Layout.fillWidth: true
             text: "Click emoji in the list to add or remove them. Drag these to change the order."
-            font: Kirigami.Theme.smallFont
+            textFormat: Text.PlainText
+            font: editor.theme.captionFont
+            color: editor.theme.colors.subtleText
             wrapMode: Text.Wrap
         }
-        Controls.ToolButton {
+        PillButton {
+            theme: editor.theme
+            display: T.AbstractButton.TextBesideIcon
             text: "Reset"
             icon.name: "edit-undo"
+            ink: editor.theme.colors.text
             enabled: editor.store.bar !== editor.store.defaultBar
             onClicked: editor.store.bar = editor.store.defaultBar
         }
     }
 
-    Controls.ScrollView {
+    Item {
         Layout.fillWidth: true
         // At least one row
         Layout.preferredHeight: Math.min(view.contentHeight, Math.max(editor.maxHeight, grid.rowHeight))
-        Controls.ScrollBar.horizontal.policy: Controls.ScrollBar.AlwaysOff
+
+        Kirigami.WheelHandler {
+            target: view
+        }
 
         Flickable {
             id: view
+            anchors.fill: parent
+            T.ScrollBar.vertical: ThinScrollBar {
+                theme: editor.theme
+            }
             contentHeight: Math.ceil(order.count / editor.perRow) * grid.rowHeight
             boundsBehavior: Flickable.StopAtBounds
             clip: true
@@ -99,7 +112,7 @@ ColumnLayout {
             Grid {
                 id: grid
 
-                readonly property real cell: Math.floor(view.width / editor.perRow)
+                readonly property real cell: Math.floor((view.width - Kirigami.Units.largeSpacing) / editor.perRow)
                 readonly property real rowHeight: Math.round(Kirigami.Units.gridUnit * 2.2)
                 // The cell size that the emoji have their places for
                 property real placedCell: 0
@@ -123,13 +136,13 @@ ColumnLayout {
 
                         width: grid.cell
                         height: grid.rowHeight
-                        radius: Kirigami.Units.cornerRadius
-                        color: drag.pressed ? Qt.alpha(Kirigami.Theme.highlightColor, 0.3) : "transparent"
+                        radius: editor.theme.tipRadius
+                        color: drag.pressed ? editor.theme.colors.selected : "transparent"
                         border.width: activeFocus ? 2 : 1
                         onActiveFocusChanged: if (activeFocus) {
                             editor.reveal(index)
                         }
-                        border.color: activeFocus ? Kirigami.Theme.highlightColor : Qt.alpha(Kirigami.Theme.textColor, 0.15)
+                        border.color: activeFocus ? editor.theme.colors.accent : editor.theme.colors.line
                         activeFocusOnTab: true
 
                         Accessible.role: Accessible.Button
@@ -157,6 +170,7 @@ ColumnLayout {
                         Text {
                             anchors.centerIn: parent
                             text: chip.emoji
+                            color: editor.theme.colors.text
                             textFormat: Text.PlainText
                             font.pixelSize: Math.round(Kirigami.Units.gridUnit * 1.25)
                         }
@@ -184,13 +198,13 @@ ColumnLayout {
                             width: Math.round(Kirigami.Units.gridUnit * 0.8)
                             height: width
                             radius: width / 2
-                            color: Kirigami.Theme.textColor
+                            color: editor.theme.colors.subtleText
 
                             Kirigami.Icon {
                                 anchors.fill: parent
                                 anchors.margins: 2
                                 source: "window-close-symbolic"
-                                color: Kirigami.Theme.backgroundColor
+                                color: editor.theme.colors.popup
                                 isMask: true
                             }
 
@@ -206,9 +220,11 @@ ColumnLayout {
         }
     }
 
-    Controls.Label {
+    Text {
         visible: order.count === 0
         text: "The bar is empty. It still shows \"+\"."
-        color: Kirigami.Theme.disabledTextColor
+        textFormat: Text.PlainText
+        font: editor.theme.captionFont
+        color: editor.theme.colors.subtleText
     }
 }

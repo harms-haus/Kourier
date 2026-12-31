@@ -1,11 +1,16 @@
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
 import "text.js" as TextTools
 
+// One message, with what belongs to it. There are many of these, so anything that most messages do not
+// have is in a Loader.
 Item {
     id: messageDelegate
+
+    // The main window
+    required property var app
+    readonly property Theme theme: app.theme
 
     required property int index
     required property string body
@@ -39,391 +44,264 @@ Item {
     required property string link_title
     required property string link_text
     required property string link_image
+    // Among the messages of one person in a row: "alone", "first", "middle" or "last"
+    required property string group_place
+
+    // The arrow keys are here.
+    property bool current: false
 
     signal quoteClicked(string id)
+    signal clicked()
+
+    Accessible.role: Accessible.ListItem
+    Accessible.name: {
+        const content = [is_media ? isVideo ? "Video" : "Picture" : "", body].filter(part => part.length > 0).join(", ")
+        const parts = is_info ? [content] : [from_me ? "You" : sender_name, content, time, isFailed ? "Failed to send" : ""]
+        return parts.filter(part => part.length > 0).join(", ")
+    }
+
+    function showStatus() {
+        clicked()
+        app.statusVisibleIndex = index
+    }
 
     // Asked for only once the message is near the screen.
-    Component.onCompleted: root.messageListModel.request_link_preview(message_id)
-    onBodyChanged: root.messageListModel.request_link_preview(message_id)
+    Component.onCompleted: app.messageListModel.request_link_preview(message_id)
+    onBodyChanged: app.messageListModel.request_link_preview(message_id)
 
     Connections {
-        target: root.messageListModel
+        target: messageDelegate.app.messageListModel
         function onLink_previewsChanged() {
-            root.messageListModel.request_link_preview(messageDelegate.message_id)
+            messageDelegate.app.messageListModel.request_link_preview(messageDelegate.message_id)
         }
     }
 
     // SMS has neither reactions nor replies, and a local message has no id to refer to.
     readonly property bool canAnswer: transport_type === 4 && !is_local && !is_info
+    readonly property bool canDelete: (from_me || is_local) && !is_info
+    readonly property bool isFailed: status === "failed"
+    // 1=SMS, 2=Downloaded MMS, 3=Undownloaded MMS
+    readonly property bool isSms: transport_type >= 1 && transport_type <= 3
+    readonly property bool isVideo: mime_type.startsWith("video/")
+    readonly property bool startsGroup: group_place === "alone" || group_place === "first"
+    readonly property bool endsGroup: group_place === "alone" || group_place === "last"
 
-    function react(emoji) {
-        root.react(messageDelegate.message_id, emoji)
-    }
+    readonly property color surface: isFailed ? theme.colors.failed
+        : !from_me ? theme.colors.received
+        : isSms ? theme.colors.sentSms : theme.colors.sent
+    readonly property color ink: isFailed ? theme.colors.failedInk
+        : !from_me ? theme.colors.text
+        : isSms ? theme.colors.sentSmsInk : theme.colors.sentInk
+    // Where bubbles start, beside the pictures of the senders
+    readonly property real indent: from_me ? 0 : theme.smallAvatar + Kirigami.Units.largeSpacing
 
     function reply() {
-        const text = messageDelegate.body.length > 0 ? messageDelegate.body
-            : messageDelegate.isVideo ? "Video" : "Picture"
-        root.replyTo(messageDelegate.message_id, messageDelegate.sender_name, text)
+        const text = body.length > 0 ? body : isVideo ? "Video" : "Picture"
+        app.replyTo(message_id, sender_name, text)
     }
 
     function chooseReaction(item, spot) {
-        root.reactionBar.showFor(messageDelegate.message_id, bubble, messageDelegate.from_me, item, spot)
+        app.reactionBar.showFor(message_id, bubble, from_me, item, spot)
     }
 
-    // Leaves room for the scroll bar.
-    width: ListView.view ? ListView.view.width - Kirigami.Units.gridUnit : 0
-    height: messageCol.implicitHeight
+    // With the keyboard
+    function openMenu() {
+        if (!is_info) {
+            app.messageMenu.openFor(messageDelegate, bubble, Kirigami.Units.gridUnit, Math.min(bubble.height, Kirigami.Units.gridUnit * 2))
+        }
+    }
 
-    readonly property bool isFailed: messageDelegate.status === "failed"
-    readonly property bool isSending: messageDelegate.status === "sending"
-    // 1=SMS, 2=Downloaded MMS, 3=Undownloaded MMS
-    readonly property bool isSms: messageDelegate.transport_type === 1 || messageDelegate.transport_type === 2 || messageDelegate.transport_type === 3
-    readonly property bool isVideo: messageDelegate.mime_type.startsWith("video/")
+    width: ListView.view ? ListView.view.width : 0
+    height: messageCol.y + messageCol.implicitHeight
+
+    // Inline components do not see the ids of this file.
+    component Caption: Text {
+        required property Theme theme
+        textFormat: Text.PlainText
+        font: theme.captionFont
+        color: theme.colors.subtleText
+    }
+
+    component FocusMark: Rectangle {
+        required property Theme theme
+        anchors.fill: parent
+        anchors.margins: -theme.focusWidth - 1
+        color: "transparent"
+        radius: theme.bubbleRadius + theme.focusWidth + 1
+        border.width: theme.focusWidth
+        border.color: theme.colors.accent
+    }
 
     ColumnLayout {
         id: messageCol
-        width: parent.width
+        x: messageDelegate.theme.panelPadding
+        y: messageDelegate.is_start_of_day ? 0
+            : messageDelegate.startsGroup ? messageDelegate.theme.groupGap : messageDelegate.theme.bubbleGap
+        width: parent.width - x * 2
         spacing: Kirigami.Units.smallSpacing
 
-        TextInput {
-            id: clipboardHelper
-            visible: true
-            width: 0
-            height: 0
-            opacity: 0
+        // The first message of a day
+        Loader {
+            Layout.alignment: Qt.AlignHCenter
+            Layout.topMargin: Kirigami.Units.largeSpacing * 2
+            Layout.bottomMargin: Kirigami.Units.largeSpacing
+            active: messageDelegate.is_start_of_day
+            visible: active
+            sourceComponent: Caption {
+                theme: messageDelegate.theme
+                text: messageDelegate.section_date
+                    + (messageDelegate.time.length > 0 ? " · " + messageDelegate.time : "")
+            }
         }
 
-        // Date header
-        Item {
-            Layout.fillWidth: true
-            Layout.preferredHeight: sectionLabel.implicitHeight + Kirigami.Units.largeSpacing * 2
-            visible: messageDelegate.is_start_of_day
+        // Something the phone says about the conversation
+        Loader {
+            Layout.alignment: Qt.AlignHCenter
+            Layout.maximumWidth: messageCol.width * 0.8
+            active: messageDelegate.is_info
+            visible: active
+            sourceComponent: Caption {
+                theme: messageDelegate.theme
+                text: messageDelegate.body
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
 
-            Controls.Label {
-                id: sectionLabel
-                anchors.centerIn: parent
-                text: messageDelegate.section_date
-                font: Kirigami.Theme.smallFont
-                color: Kirigami.Theme.disabledTextColor
-
-                background: Rectangle {
-                    color: Kirigami.Theme.backgroundColor
-                    radius: height / 2
-                    x: -Kirigami.Units.largeSpacing
-                    y: -Math.round(Kirigami.Units.smallSpacing / 2)
-                    width: sectionLabel.implicitWidth + Kirigami.Units.largeSpacing * 2
-                    height: sectionLabel.implicitHeight + Kirigami.Units.smallSpacing
+                FocusMark {
+                    theme: messageDelegate.theme
+                    visible: messageDelegate.current
                 }
             }
         }
 
-        // info message
-        Controls.Label {
-            Layout.alignment: Qt.AlignHCenter
-            Layout.topMargin: Kirigami.Units.smallSpacing
-            Layout.bottomMargin: Kirigami.Units.smallSpacing
-            visible: messageDelegate.is_info
-            text: messageDelegate.body
-            textFormat: Text.PlainText
-            color: Kirigami.Theme.disabledTextColor
-            font.family: Kirigami.Theme.smallFont.family
-            font.pointSize: Kirigami.Theme.smallFont.pointSize + 1
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
-            Layout.maximumWidth: parent.width * 0.8
-        }
-
         // Who wrote it, in groups
-        Controls.Label {
+        Loader {
             Layout.fillWidth: true
-            Layout.leftMargin: Kirigami.Units.gridUnit * 1.75 + Kirigami.Units.smallSpacing * 2
-            text: messageDelegate.sender_name
-            textFormat: Text.PlainText
-            color: Kirigami.Theme.disabledTextColor
-            font: Kirigami.Theme.smallFont
-            elide: Text.ElideRight
-            visible: messageDelegate.shows_sender && text.length > 0
+            Layout.leftMargin: messageDelegate.indent + messageDelegate.theme.bubblePadding
+            active: messageDelegate.shows_sender && messageDelegate.sender_name.length > 0
+            visible: active
+            sourceComponent: Caption {
+                theme: messageDelegate.theme
+                text: messageDelegate.sender_name
+                elide: Text.ElideRight
+            }
         }
 
-        // Bubble row with avatar
+        // The bubble, with the picture of the sender on one side and the buttons on the other
         RowLayout {
             Layout.fillWidth: true
             layoutDirection: messageDelegate.from_me ? Qt.RightToLeft : Qt.LeftToRight
-            spacing: Kirigami.Units.smallSpacing
+            spacing: Kirigami.Units.largeSpacing
             visible: !messageDelegate.is_info
 
             HoverHandler {
                 id: rowHover
             }
 
-            Badge {
-                Layout.preferredWidth: Kirigami.Units.gridUnit * 1.75
-                Layout.preferredHeight: Kirigami.Units.gridUnit * 1.75
+            Loader {
+                Layout.preferredWidth: messageDelegate.theme.smallAvatar
+                Layout.preferredHeight: active ? messageDelegate.theme.smallAvatar : 0
                 Layout.alignment: Qt.AlignBottom
                 visible: !messageDelegate.from_me
-                name: messageDelegate.sender_name
-                picture: messageDelegate.avatar_url
-                colour: messageDelegate.sender_colour
+                active: visible && messageDelegate.endsGroup
+                sourceComponent: Badge {
+                    name: messageDelegate.sender_name
+                    picture: messageDelegate.avatar_url
+                    colour: messageDelegate.sender_colour
+                }
             }
 
             Rectangle {
                 id: bubble
 
-                Layout.maximumWidth: messageCol.width * 0.75
-                Layout.minimumWidth: Kirigami.Units.gridUnit * 3
-                implicitWidth: Math.min(
-                    bubbleContent.implicitWidth + Kirigami.Units.gridUnit * 1.5,
-                    messageCol.width * 0.75
-                )
-                implicitHeight: bubbleContent.implicitHeight + Kirigami.Units.gridUnit * 1
-                radius: Kirigami.Units.gridUnit * 0.5
-                
-                // Diff color for SMS vs RCS if sent by us
-                color: messageDelegate.isFailed
-                    ? Qt.rgba(Kirigami.Theme.negativeTextColor.r,
-                              Kirigami.Theme.negativeTextColor.g,
-                              Kirigami.Theme.negativeTextColor.b, 0.15)
-                    : messageDelegate.from_me
-                        ? (messageDelegate.isSms ? Kirigami.Theme.positiveTextColor : Kirigami.Theme.highlightColor)
-                        : Kirigami.Theme.alternateBackgroundColor
-                border.width: messageDelegate.isFailed ? 1
-                    : messageDelegate.from_me ? 0 : 1
-                border.color: messageDelegate.isFailed
-                    ? Kirigami.Theme.negativeTextColor
-                    : messageDelegate.from_me
-                        ? "transparent"
-                        : Qt.rgba(
-                            Kirigami.Theme.textColor.r,
-                            Kirigami.Theme.textColor.g,
-                            Kirigami.Theme.textColor.b,
-                            0.15)
+                // The buttons have their room even when they are not there, so nothing moves under the pointer.
+                readonly property real maxWidth: Math.min(messageCol.width * 0.72, Kirigami.Units.gridUnit * 30,
+                    messageCol.width - messageDelegate.indent - Kirigami.Units.largeSpacing * 2
+                        - messageDelegate.theme.smallIconButton * 2)
+                readonly property real round: messageDelegate.theme.bubbleRadius
+                readonly property real tight: messageDelegate.theme.tightRadius
+                readonly property bool textBelowMedia: bubbleText.visible || linkCard.active
+
+                Layout.maximumWidth: maxWidth
+                Layout.minimumWidth: round * 2
+                // Text below a picture is as wide as the picture.
+                implicitWidth: media.active ? Math.max(media.implicitWidth, textBelowMedia ? Kirigami.Units.gridUnit * 9 : 0)
+                    : Math.min(content.implicitWidth, maxWidth)
+                implicitHeight: content.implicitHeight
+                color: media.active && !textBelowMedia && !quote.active ? "transparent" : messageDelegate.surface
+                topLeftRadius: messageDelegate.from_me || messageDelegate.startsGroup ? round : tight
+                bottomLeftRadius: messageDelegate.from_me || messageDelegate.endsGroup ? round : tight
+                topRightRadius: !messageDelegate.from_me || messageDelegate.startsGroup ? round : tight
+                bottomRightRadius: !messageDelegate.from_me || messageDelegate.endsGroup ? round : tight
 
                 ColumnLayout {
-                    id: bubbleContent
-                    anchors.fill: parent
-                    anchors.margins: Kirigami.Units.gridUnit * 0.5
-                    spacing: Kirigami.Units.smallSpacing
+                    id: content
+                    width: parent.width
+                    spacing: 0
 
-                    QuoteBlock {
+                    Loader {
+                        id: quote
                         Layout.fillWidth: true
-                        visible: messageDelegate.reply_to.length > 0
-                        name: messageDelegate.reply_name
-                        body: messageDelegate.reply_text
-                        textColor: bubbleText.color
-                        onClicked: messageDelegate.quoteClicked(messageDelegate.reply_to)
-                    }
-
-                    // ── Image media ──
-                    SafeImage {
-                        id: mediaImage
-                        // Calculate stable height from server-provided dimensions
-                        readonly property real maxW: messageCol.width * 0.6
-                        readonly property real maxH: Kirigami.Units.gridUnit * 15
-                        readonly property bool hasDimensions: messageDelegate.media_width > 0 && messageDelegate.media_height > 0
-                        readonly property real scaledHeight: hasDimensions
-                            ? Math.min(maxH, (messageDelegate.media_height / messageDelegate.media_width) * Math.min(maxW, messageDelegate.media_width))
-                            : -1
-
-                        Layout.maximumWidth: maxW
-                        Layout.maximumHeight: maxH
-                        Layout.preferredHeight: hasDimensions ? scaledHeight : -1
-                        Layout.preferredWidth: hasDimensions
-                            ? Math.min(maxW, messageDelegate.media_width * (scaledHeight / messageDelegate.media_height))
-                            : -1
-                        Layout.alignment: Qt.AlignHCenter
-                        Layout.margins: 0
-                        source: messageDelegate.isVideo ? "" : messageDelegate.media_url
-                        visible: messageDelegate.is_media && messageDelegate.media_url.length > 0 && !messageDelegate.isVideo
-
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: mediaViewerDialog.show(messageDelegate.media_url, messageDelegate.mime_type)
-                        }
-
-                        Controls.ProgressBar {
-                            anchors.bottom: parent.bottom
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.margins: Kirigami.Units.smallSpacing
-                            indeterminate: true
-                            visible: messageDelegate.isSending
-                        }
-
-                        // Cancel upload button
-                        Rectangle {
-                            anchors.top: parent.top
-                            anchors.right: parent.right
-                            anchors.margins: Kirigami.Units.smallSpacing
-                            width: Kirigami.Units.gridUnit * 1.5
-                            height: Kirigami.Units.gridUnit * 1.5
-                            radius: width / 2
-                            color: Qt.rgba(0.8, 0.1, 0.1, 0.85)
-                            visible: messageDelegate.isSending
-
-                            Kirigami.Icon {
-                                anchors.centerIn: parent
-                                width: Kirigami.Units.iconSizes.small
-                                height: Kirigami.Units.iconSizes.small
-                                source: "dialog-close"
-                                color: "white"
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: messageListModel.delete_message(messageDelegate.message_id)
-                            }
+                        Layout.margins: messageDelegate.theme.cardMargin
+                        Layout.bottomMargin: media.active ? messageDelegate.theme.cardMargin : 0
+                        active: messageDelegate.reply_to.length > 0
+                        visible: active
+                        sourceComponent: QuoteBlock {
+                            theme: messageDelegate.theme
+                            color: messageDelegate.theme.colors.inset(messageDelegate.surface)
+                            ink: messageDelegate.ink
+                            name: messageDelegate.reply_name
+                            body: messageDelegate.reply_text
+                            onClicked: messageDelegate.quoteClicked(messageDelegate.reply_to)
                         }
                     }
 
-                    // ── Video media (thumbnail with play overlay) ──
-                    Item {
-                        Layout.maximumWidth: messageCol.width * 0.6
-                        Layout.preferredWidth: Kirigami.Units.gridUnit * 12
-                        Layout.preferredHeight: Kirigami.Units.gridUnit * 9
-                        Layout.alignment: Qt.AlignHCenter
-                        visible: messageDelegate.is_media && messageDelegate.isVideo
-
-                        Rectangle {
-                            anchors.fill: parent
-                            color: Qt.rgba(0, 0, 0, 0.3)
-                            radius: Kirigami.Units.smallSpacing
-                            clip: true
-
-                            SafeImage {
-                                anchors.fill: parent
-                                source: messageDelegate.thumbnail_url
-                                crop: true
-                                visible: messageDelegate.thumbnail_url.length > 0
-                            }
-
-                            // Dark overlay to make the play button and text readable
-                            Rectangle {
-                                anchors.fill: parent
-                                color: Qt.rgba(0, 0, 0, 0.3)
-                            }
-
-                            // Play button overlay
-                            Rectangle {
-                                anchors.centerIn: parent
-                                width: Kirigami.Units.gridUnit * 3
-                                height: Kirigami.Units.gridUnit * 3
-                                radius: width / 2
-                                color: Qt.rgba(0, 0, 0, 0.6)
-
-                                Kirigami.Icon {
-                                    anchors.centerIn: parent
-                                    width: Kirigami.Units.iconSizes.medium
-                                    height: Kirigami.Units.iconSizes.medium
-                                    source: "media-playback-start"
-                                    color: "white"
-                                    visible: messageDelegate.media_state !== "loading"
-                                }
-
-                                Controls.BusyIndicator {
-                                    anchors.fill: parent
-                                    running: visible
-                                    visible: messageDelegate.media_state === "loading"
-                                }
-                            }
-
-                            // "Video" label
-                            Controls.Label {
-                                anchors.bottom: parent.bottom
-                                anchors.left: parent.left
-                                anchors.margins: Kirigami.Units.smallSpacing
-                                text: messageDelegate.media_state === "failed" ? "Video failed. Click to retry." : "Video"
-                                color: "white"
-                                font: Kirigami.Theme.smallFont
-                            }
-
-                            Controls.ProgressBar {
-                                anchors.bottom: parent.bottom
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.margins: Kirigami.Units.smallSpacing
-                                indeterminate: true
-                                visible: messageDelegate.isSending
-                            }
-
-                            // Cancel upload button
-                            Rectangle {
-                                anchors.top: parent.top
-                                anchors.right: parent.right
-                                anchors.margins: Kirigami.Units.smallSpacing
-                                width: Kirigami.Units.gridUnit * 1.5
-                                height: Kirigami.Units.gridUnit * 1.5
-                                radius: width / 2
-                                color: Qt.rgba(0.8, 0.1, 0.1, 0.85)
-                                visible: messageDelegate.isSending
-
-                                Kirigami.Icon {
-                                    anchors.centerIn: parent
-                                    width: Kirigami.Units.iconSizes.small
-                                    height: Kirigami.Units.iconSizes.small
-                                    source: "dialog-close"
-                                    color: "white"
-                                }
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: messageListModel.delete_message(messageDelegate.message_id)
-                                }
-                            }
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            // Leaves the cancel button reachable during an upload.
-                            enabled: !messageDelegate.isSending
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                if (messageDelegate.media_url.length > 0) {
-                                    mediaViewerDialog.show(messageDelegate.media_url, messageDelegate.mime_type)
-                                } else {
-                                    messageListModel.open_media(messageDelegate.message_id)
-                                }
-                            }
+                    Loader {
+                        id: media
+                        Layout.fillWidth: true
+                        active: messageDelegate.is_media
+                        visible: active
+                        sourceComponent: BubbleMedia {
+                            theme: messageDelegate.theme
+                            maxWidth: Math.min(messageCol.width * 0.6, Kirigami.Units.gridUnit * 20, bubble.maxWidth)
+                            // Leaves room for more than the picture in a small window.
+                            maxHeight: Math.min(messageDelegate.app.height / 2, Kirigami.Units.gridUnit * 18)
+                            isVideo: messageDelegate.isVideo
+                            url: messageDelegate.media_url
+                            thumbnail: messageDelegate.thumbnail_url
+                            mediaState: messageDelegate.media_state
+                            pixelWidth: messageDelegate.media_width
+                            pixelHeight: messageDelegate.media_height
+                            sending: messageDelegate.status === "sending"
+                            topLeftRadius: quote.active ? 0 : bubble.topLeftRadius
+                            topRightRadius: quote.active ? 0 : bubble.topRightRadius
+                            bottomLeftRadius: bubble.textBelowMedia ? 0 : bubble.bottomLeftRadius
+                            bottomRightRadius: bubble.textBelowMedia ? 0 : bubble.bottomRightRadius
+                            onOpened: messageDelegate.app.mediaViewer.show(messageDelegate.media_url, messageDelegate.mime_type)
+                            onRequested: messageDelegate.app.messageListModel.open_media(messageDelegate.message_id)
+                            onCancelled: messageDelegate.app.messageListModel.delete_message(messageDelegate.message_id)
                         }
                     }
 
-                    Controls.BusyIndicator {
-                        Layout.alignment: Qt.AlignHCenter
-                        visible: messageDelegate.is_media && !messageDelegate.isVideo
-                            && messageDelegate.media_state === "loading"
-                    }
-
-                    Controls.Button {
-                        Layout.alignment: Qt.AlignHCenter
-                        text: "Load picture"
-                        icon.name: "view-refresh"
-                        visible: messageDelegate.is_media && !messageDelegate.isVideo
-                            && messageDelegate.media_state === "failed"
-                        onClicked: messageListModel.open_media(messageDelegate.message_id)
-                    }
-
-                    // ── Message body text with clickable links ──
+                    // The text, with links to click
                     TextEdit {
                         id: bubbleText
                         Layout.fillWidth: true
-                        text: TextTools.linkify(messageDelegate.body, messageDelegate.from_me ? color : Kirigami.Theme.linkColor)
+                        Layout.leftMargin: messageDelegate.theme.bubblePadding
+                        Layout.rightMargin: messageDelegate.theme.bubblePadding
+                        Layout.topMargin: messageDelegate.theme.textPadding
+                        Layout.bottomMargin: messageDelegate.theme.textPadding
+                        text: messageDelegate.is_info ? "" : TextTools.linkify(messageDelegate.body,
+                            messageDelegate.from_me || messageDelegate.isFailed ? color : messageDelegate.theme.colors.link)
                         textFormat: Text.RichText
-                        color: messageDelegate.isFailed
-                            ? Kirigami.Theme.negativeTextColor
-                            : messageDelegate.from_me
-                                ? (messageDelegate.isSms ? Kirigami.Theme.backgroundColor : Kirigami.Theme.highlightedTextColor)
-                                : Kirigami.Theme.textColor
-                        wrapMode: Text.WordWrap
+                        color: messageDelegate.ink
+                        wrapMode: Text.Wrap
                         readOnly: true
                         selectByMouse: true
-                        selectedTextColor: messageDelegate.from_me
-                            ? Kirigami.Theme.textColor
-                            : Kirigami.Theme.highlightedTextColor
-                        selectionColor: messageDelegate.from_me
-                            ? Kirigami.Theme.backgroundColor
-                            : Kirigami.Theme.highlightColor
+                        // The keyboard goes from message to message.
+                        activeFocusOnTab: false
+                        selectionColor: messageDelegate.ink
+                        selectedTextColor: messageDelegate.surface
+                        font.family: Kirigami.Theme.defaultFont.family
                         font.pointSize: Kirigami.Theme.defaultFont.pointSize
                         visible: messageDelegate.body.length > 0
                         onLinkActivated: function(link) {
@@ -432,102 +310,83 @@ Item {
                             }
                         }
 
+                        // A HoverHandler would make the text take the right button, and the focus with it.
                         MouseArea {
                             anchors.fill: parent
                             acceptedButtons: Qt.NoButton
-                            cursorShape: parent.hoveredLink.length > 0 ? Qt.PointingHandCursor : Qt.IBeamCursor
+                            cursorShape: bubbleText.hoveredLink.length > 0 ? Qt.PointingHandCursor : Qt.IBeamCursor
                         }
                     }
 
-                    LinkCard {
+                    Loader {
+                        id: linkCard
                         Layout.fillWidth: true
-                        Layout.maximumWidth: Kirigami.Units.gridUnit * 20
-                        visible: root.messageListModel.link_previews && messageDelegate.link_url.length > 0
-                        title: messageDelegate.link_title
-                        body: messageDelegate.link_text
-                        host: messageDelegate.link_host
-                        image: messageDelegate.link_image
-                        onClicked: {
-                            if (TextTools.isWebAddress(messageDelegate.link_url)) {
-                                Qt.openUrlExternally(messageDelegate.link_url)
+                        Layout.margins: messageDelegate.theme.cardMargin
+                        Layout.topMargin: 0
+                        active: messageDelegate.link_url.length > 0 && messageDelegate.app.messageListModel.link_previews
+                        visible: active
+                        sourceComponent: LinkCard {
+                            theme: messageDelegate.theme
+                            color: messageDelegate.theme.colors.inset(messageDelegate.surface)
+                            ink: messageDelegate.ink
+                            title: messageDelegate.link_title
+                            body: messageDelegate.link_text
+                            host: messageDelegate.link_host
+                            image: messageDelegate.link_image
+                            onClicked: {
+                                if (TextTools.isWebAddress(messageDelegate.link_url)) {
+                                    Qt.openUrlExternally(messageDelegate.link_url)
+                                }
                             }
                         }
                     }
                 }
 
+                Loader {
+                    anchors.fill: parent
+                    active: messageDelegate.current
+                    sourceComponent: FocusMark {
+                        theme: messageDelegate.theme
+                    }
+                }
+
                 TapHandler {
                     acceptedButtons: Qt.LeftButton
-                    onTapped: root.statusVisibleIndex = messageDelegate.index
+                    onTapped: messageDelegate.showStatus()
                 }
-
                 TapHandler {
                     acceptedButtons: Qt.RightButton
-                    onTapped: messageContextMenu.popup()
-                }
-
-                Controls.Menu {
-                    id: messageContextMenu
-
-                    Controls.MenuItem {
-                        text: "Reply"
-                        icon.name: "mail-reply-sender"
-                        enabled: messageDelegate.canAnswer
-                        onTriggered: messageDelegate.reply()
-                    }
-
-                    Controls.MenuItem {
-                        id: reactEntry
-                        text: "React…"
-                        icon.name: "smiley"
-                        enabled: messageDelegate.canAnswer
-                        onTriggered: {
-                            // Beside the pointer, with room for a hand that is not quite steady
-                            const near = Application.styleHints.startDragDistance
-                            messageDelegate.chooseReaction(reactEntry,
-                                Qt.rect(reactEntry.pressX - near, reactEntry.pressY - near, near * 2, near * 2))
-                        }
-                    }
-
-                    Controls.MenuItem {
-                        text: "Copy text"
-                        icon.name: "edit-copy"
-                        enabled: messageDelegate.body.length > 0
-                        onTriggered: {
-                            clipboardHelper.text = messageDelegate.body;
-                            clipboardHelper.selectAll();
-                            clipboardHelper.copy();
-                        }
-                    }
-
-                    Controls.MenuItem {
-                        text: "Delete message"
-                        icon.name: "edit-delete"
-                        enabled: (messageDelegate.from_me || messageDelegate.is_local) && !messageDelegate.is_info
-                        onTriggered: {
-                            root.messageListModel.delete_message(messageDelegate.message_id)
-                        }
+                    onTapped: {
+                        messageDelegate.clicked()
+                        messageDelegate.app.messageMenu.openFor(messageDelegate)
                     }
                 }
             }
 
-            // Shown while the pointer is on the message
-            Row {
+            // While the pointer or the keyboard is on the message
+            Loader {
                 Layout.alignment: Qt.AlignVCenter
-                opacity: rowHover.hovered || (root.reactionBar.visible && root.reactionBar.anchor === bubble) ? 1 : 0
-                visible: messageDelegate.canAnswer
-
-                Controls.ToolButton {
-                    id: reactButton
-                    icon.name: "smiley"
-                    text: "React"
-                    display: Controls.AbstractButton.IconOnly
-                    onClicked: messageDelegate.chooseReaction(reactButton, Qt.rect(0, 0, width, height))
-                }
-                Controls.ToolButton {
-                    icon.name: "mail-reply-sender"
-                    text: "Reply"
-                    display: Controls.AbstractButton.IconOnly
-                    onClicked: messageDelegate.reply()
+                active: messageDelegate.canAnswer && (rowHover.hovered || messageDelegate.current
+                    || (messageDelegate.app.reactionBar.visible && messageDelegate.app.reactionBar.anchor === bubble))
+                visible: active
+                sourceComponent: Row {
+                    PillButton {
+                        id: reactButton
+                        theme: messageDelegate.theme
+                        size: messageDelegate.theme.smallIconButton
+                        focusPolicy: Qt.NoFocus
+                        icon.name: "smiley"
+                        text: "React"
+                        onClicked: messageDelegate.chooseReaction(reactButton, Qt.rect(0, 0, width, height))
+                    }
+                    PillButton {
+                        theme: messageDelegate.theme
+                        size: messageDelegate.theme.smallIconButton
+                        focusPolicy: Qt.NoFocus
+                        icon.name: "mail-reply-sender"
+                        text: "Reply"
+                        onClicked: messageDelegate.reply()
+                    }
                 }
             }
 
@@ -535,57 +394,35 @@ Item {
             Item { Layout.fillWidth: true }
         }
 
-        ReactionRow {
+        Loader {
             Layout.alignment: messageDelegate.from_me ? Qt.AlignRight : Qt.AlignLeft
-            Layout.leftMargin: messageDelegate.from_me ? 0 : Kirigami.Units.gridUnit * 2.5
+            Layout.leftMargin: messageDelegate.indent + Kirigami.Units.largeSpacing
             Layout.rightMargin: Kirigami.Units.largeSpacing
             // Hangs on the bubble
-            Layout.topMargin: -Kirigami.Units.largeSpacing
-            reactions: messageDelegate.reactions
-            canReact: messageDelegate.canAnswer
-            onPicked: emoji => messageDelegate.react(emoji)
+            Layout.topMargin: -Kirigami.Units.largeSpacing * 1.5
+            active: messageDelegate.reactions.length > 0
+            visible: active
             z: 1
+            sourceComponent: ReactionRow {
+                theme: messageDelegate.theme
+                reactions: messageDelegate.reactions
+                canReact: messageDelegate.canAnswer
+                onPicked: emoji => messageDelegate.app.react(messageDelegate.message_id, emoji)
+            }
         }
 
-        // Status row (time + delivery icon)
-        RowLayout {
+        Loader {
             Layout.alignment: messageDelegate.from_me ? Qt.AlignRight : Qt.AlignLeft
-            Layout.rightMargin: Kirigami.Units.largeSpacing
-            Layout.leftMargin: Kirigami.Units.largeSpacing
-            spacing: Kirigami.Units.smallSpacing
-            visible: !messageDelegate.is_info && messageDelegate.index === root.statusVisibleIndex
-
-            Controls.Label {
-                text: messageDelegate.time
-                color: Kirigami.Theme.disabledTextColor
-                font: Kirigami.Theme.smallFont
-            }
-            Controls.Label {
-                text: "\u00B7"
-                color: Kirigami.Theme.disabledTextColor
-                font: Kirigami.Theme.smallFont
-                visible: messageDelegate.from_me
-            }
-            // Failed status: show error text instead of icon
-            Controls.Label {
-                text: "Failed to send"
-                color: Kirigami.Theme.negativeTextColor
-                font: Kirigami.Theme.smallFont
-                visible: messageDelegate.isFailed
-            }
-            // Normal status icon
-            Image {
-                width: 18
-                height: 12
-                fillMode: Image.PreserveAspectFit
-                visible: messageDelegate.from_me && !messageDelegate.isFailed
-                source: messageDelegate.status === "read"
-                    ? "qrc:/svg/readIcon.svg"
-                    : messageDelegate.status === "received"
-                        ? "qrc:/svg/receivedIcon.svg"
-                        : messageDelegate.status === "sending"
-                            ? "qrc:/svg/sendingIcon.svg"
-                            : "qrc:/svg/sentIcon.svg"
+            Layout.leftMargin: messageDelegate.indent + messageDelegate.theme.bubblePadding
+            Layout.rightMargin: messageDelegate.theme.bubblePadding
+            active: !messageDelegate.is_info
+                && (messageDelegate.isFailed || messageDelegate.index === messageDelegate.app.statusVisibleIndex)
+            visible: active
+            sourceComponent: MessageStatus {
+                theme: messageDelegate.theme
+                time: messageDelegate.time
+                delivery: messageDelegate.from_me ? messageDelegate.status : ""
+                isSms: messageDelegate.isSms
             }
         }
     }
@@ -593,6 +430,6 @@ Item {
     TapHandler {
         acceptedButtons: Qt.LeftButton
         grabPermissions: PointerHandler.CanTakeOverFromAnything
-        onTapped: root.statusVisibleIndex = messageDelegate.index
+        onTapped: messageDelegate.showStatus()
     }
 }

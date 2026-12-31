@@ -6,12 +6,16 @@ import "emoji.js" as Emoji
 ListView {
     id: grid
 
+    required property Theme theme
     // See EmojiPicker
     property var rows: []
     property int perRow: 8
     property int tone: 0
     // Emoji to highlight
     property var marked: []
+
+    // For the scroll bar
+    readonly property real barSpace: Kirigami.Units.largeSpacing
 
     // Where the keyboard is. -1 for nowhere.
     property int currentRow: -1
@@ -122,17 +126,20 @@ ListView {
         id: row
         required property int index
         readonly property var content: grid.rows[index] || {}
-        readonly property real cell: Math.floor(grid.width / grid.perRow)
+        readonly property real cell: Math.floor((grid.width - grid.barSpace) / grid.perRow)
 
         width: grid.width
         height: content.title !== undefined ? Kirigami.Units.gridUnit * 1.8 : cell
 
-        Kirigami.Heading {
+        Text {
             anchors.fill: parent
             anchors.leftMargin: Kirigami.Units.smallSpacing
             verticalAlignment: Text.AlignVCenter
-            level: 5
             text: row.content.title || ""
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            font: grid.theme.captionFont
+            color: grid.theme.colors.subtleText
             visible: text.length > 0
         }
 
@@ -144,6 +151,7 @@ ListView {
                     required property int index
                     required property var modelData
 
+                    theme: grid.theme
                     width: row.cell
                     height: row.cell
                     emoji: Emoji.withTone(modelData, grid.tone)

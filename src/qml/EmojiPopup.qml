@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
 
 // The emoji picker, near the item it is for. The window has one for everything.
@@ -23,10 +22,8 @@ SteadyPopup {
         open()
     }
 
-    parent: Controls.Overlay.overlay
     width: Math.min(Kirigami.Units.gridUnit * 19, parent ? parent.width - margins * 2 : 0)
     height: Math.min(Kirigami.Units.gridUnit * 26, parent ? parent.height - margins * 2 : 0)
-    margins: Kirigami.Units.smallSpacing
     padding: Kirigami.Units.largeSpacing
 
     onAboutToShow: picker.reset()
@@ -37,6 +34,7 @@ SteadyPopup {
             id: picker
             anchors.fill: parent
             store: popup.store
+            theme: popup.theme
             onPicked: emoji => {
                 const picked = popup._picked
                 if (picked === null) {

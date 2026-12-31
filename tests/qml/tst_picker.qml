@@ -13,10 +13,12 @@ Item {
         EmojiStore {}
     }
     EmojiStore { id: sharedStore }
+    Theme { id: look }
     Component {
         id: pickerComponent
         EmojiPicker {
             anchors.fill: parent
+            theme: look
             canEditBar: true
         }
     }

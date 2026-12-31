@@ -9,6 +9,9 @@ An unofficial native KDE desktop client for Google Messages (SMS/RCS), built wit
 - **Native UI**: Built with Qt6 and Kirigami for seamless integration with KDE Plasma and modern desktop environments.
 - **Branding**: Modern and clean design with the custom Kourier identity.
 - **Real-time Sync**: Features real-time background long-polling updates for incoming messages and conversation state.
+- **Two Looks**: "Google dark" resembles Google Messages. "System colors" follows your KDE color scheme, also when it changes. Choose one in the menu at the top left.
+- **Keyboard**: Tab goes from the conversations to the messages and the text field. There it types a tab, and Shift+Tab goes back. The arrow keys move inside a list, and Enter opens a conversation or the menu of a message. Ctrl+F searches.
+- **Spell Checking**: Uses the KDE spell checker and its settings. Turn it on or off in the menu of the text field. It needs a dictionary, such as one for Hunspell.
 - **Media Viewer**: Full-screen viewing of image attachments (supports "fit to window" and "actual-size" modes) with local caching.
 - **Emoji**: Reactions with any emoji, a reaction bar you can change, and a search by keyword.
 - **GIFs**: A GIF search in the composer, with your own KLIPY key.

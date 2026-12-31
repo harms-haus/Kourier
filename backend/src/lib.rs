@@ -12,6 +12,7 @@ pub mod model;
 mod news;
 mod page;
 mod picture;
+mod place;
 mod session;
 mod signin;
 mod slot;
@@ -20,6 +21,7 @@ pub use gmessages_proto::{CancelToken, Cursor};
 pub use gif::{Gif, GifError, GifPage, Gifs};
 pub use link::{LinkPreview, first_link};
 pub use news::News;
+pub use place::Place;
 pub use session::{Backend, SendError, UiEvent, backend};
 pub use signin::SignInStage;
 

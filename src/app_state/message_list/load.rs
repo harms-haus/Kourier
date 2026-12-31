@@ -114,6 +114,7 @@ impl ffi::MessageList {
                 let id = message.id.clone();
                 self.as_mut().rust_mut().items[row].update(message);
                 self.as_mut().row_changed(row);
+                self.as_mut().neighbours_changed(row..row + 1);
                 self.quotes_changed(&id);
             }
             None => {
@@ -168,7 +169,7 @@ impl ffi::MessageList {
         self.as_mut().begin_insert_rows(&QModelIndex::default(), first, last);
         self.as_mut().rust_mut().items.extend(page.into_iter().map(Item::from));
         self.as_mut().end_insert_rows();
-        self.as_mut().newer_neighbour_changed(first as usize);
+        self.as_mut().neighbours_changed(first as usize..last as usize + 1);
         // The messages they answer can be shown now.
         for row in quoting {
             self.as_mut().row_changed(row);

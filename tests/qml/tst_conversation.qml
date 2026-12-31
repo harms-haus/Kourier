@@ -7,11 +7,14 @@ Item {
     width: 300
     height: 100
 
+    Theme { id: look }
+
     Component {
         id: item
         ConversationItem {
             index: 0; name: "Ann"; preview: "hi"; time: "now"; avatar_url: ""; colour: ""
             is_group_chat: false; conversation_id: "1"
+            theme: look
             width: 300
         }
     }
@@ -42,7 +45,7 @@ Item {
             const row = createTemporaryObject(item, root, { unread: data.unread, muted: data.muted })
             compare(find(row, i => i.text === "Ann").font.weight, data.bold ? Font.Bold : Font.Normal)
             compare(find(row, i => i.objectName === "unreadDot").visible, data.bold)
-            compare(find(row, i => i.source === "notifications-disabled").visible, data.muted)
+            compare(find(row, i => i.objectName === "mutedMark").visible, data.muted)
         }
     }
 }

@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Controls as Controls
+import QtQuick.Templates as T
 import org.kde.kirigami as Kirigami
 import "emoji.js" as Emoji
 
@@ -9,11 +9,13 @@ ColumnLayout {
     id: picker
 
     required property EmojiStore store
+    required property Theme theme
     // Offers to change the reaction bar.
     property bool canEditBar: false
     property bool editing: false
 
     readonly property int perRow: 8
+    readonly property InputField field: search.field
     readonly property bool searching: field.text.trim().length > 0
     // The list row by row: { group, title } or { group, emoji: [{ emoji, name, toned }] }
     property var rows: []
@@ -75,12 +77,12 @@ ColumnLayout {
         Layout.fillWidth: true
         spacing: Kirigami.Units.smallSpacing
 
-        Kirigami.SearchField {
-            id: field
+        SearchPill {
+            id: search
             Layout.fillWidth: true
-            placeholderText: "Search emoji…"
-            // The window uses the shortcut for its own search.
-            focusSequence: ""
+            theme: picker.theme
+            color: picker.theme.colors.inset(picker.theme.colors.popup)
+            hint: "Search emoji…"
             onTextChanged: {
                 picker.fill()
                 list.positionViewAtBeginning()
@@ -96,6 +98,7 @@ ColumnLayout {
         }
 
         EmojiCell {
+            theme: picker.theme
             emoji: "✋" + Emoji.tones[picker.store.tone]
             name: "Skin tone"
             current: activeFocus
@@ -103,17 +106,28 @@ ColumnLayout {
             onClicked: tones.open()
             Keys.onReturnPressed: tones.open()
             Keys.onSpacePressed: tones.open()
-            Controls.ToolTip.text: "Skin tone"
-            Controls.ToolTip.visible: hovered && !tones.visible
-            Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
 
-            Controls.Popup {
+            Tip {
+                theme: picker.theme
+                text: "Skin tone"
+                shown: parent.hovered && !tones.visible
+            }
+
+            T.Popup {
                 id: tones
                 y: parent.height
                 x: parent.width - width
+                implicitWidth: contentWidth + leftPadding + rightPadding
+                implicitHeight: contentHeight + topPadding + bottomPadding
+                margins: Kirigami.Units.smallSpacing
                 padding: Kirigami.Units.smallSpacing
-
                 focus: true
+                background: Rectangle {
+                    radius: picker.theme.popupRadius
+                    color: picker.theme.colors.popup
+                    border.width: 1
+                    border.color: picker.theme.colors.line
+                }
 
                 contentItem: Row {
                     Repeater {
@@ -128,6 +142,7 @@ ColumnLayout {
                                 tones.close()
                             }
 
+                            theme: picker.theme
                             emoji: "✋" + modelData
                             chosen: picker.store.tone === index
                             current: activeFocus
@@ -145,19 +160,22 @@ ColumnLayout {
             }
         }
 
-        Controls.ToolButton {
+        PillButton {
+            theme: picker.theme
             visible: picker.canEditBar
+            display: T.AbstractButton.TextBesideIcon
             text: picker.editing ? "Done" : "Edit bar"
             icon.name: picker.editing ? "dialog-ok" : "document-edit"
-            checkable: true
-            checked: picker.editing
-            onToggled: picker.editing = checked
+            fill: picker.editing ? picker.theme.colors.selected : "transparent"
+            ink: picker.editing ? picker.theme.colors.selectedInk : picker.theme.colors.text
+            onClicked: picker.editing = !picker.editing
         }
     }
 
     EmojiBarEditor {
         Layout.fillWidth: true
         store: picker.store
+        theme: picker.theme
         maxHeight: picker.height / 4
         visible: picker.editing
     }
@@ -165,7 +183,8 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         spacing: 0
-        visible: !picker.searching
+        // A low window needs the room for the list.
+        visible: !picker.searching && !(picker.editing && picker.height < Kirigami.Units.gridUnit * 21)
 
         Repeater {
             model: picker.tabs
@@ -176,6 +195,7 @@ ColumnLayout {
 
                 Layout.fillWidth: true
                 Layout.preferredHeight: Kirigami.Units.gridUnit * 1.8
+                theme: picker.theme
                 emoji: modelData.icon
                 name: modelData.name
                 chosen: list.group === index
@@ -184,47 +204,60 @@ ColumnLayout {
                 onClicked: list.showGroup(index)
                 Keys.onReturnPressed: list.showGroup(index)
                 Keys.onSpacePressed: list.showGroup(index)
-                Controls.ToolTip.text: modelData.name
-                Controls.ToolTip.visible: hovered
-                Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
+
+                Tip {
+                    theme: picker.theme
+                    text: parent.name
+                    shown: parent.hovered
+                }
             }
         }
     }
 
-    Kirigami.Separator { Layout.fillWidth: true }
+    Rectangle {
+        Layout.fillWidth: true
+        implicitHeight: 1
+        color: picker.theme.colors.line
+    }
 
-    Controls.ScrollView {
+    EmojiGrid {
+        id: list
         Layout.fillWidth: true
         Layout.fillHeight: true
-        Controls.ScrollBar.horizontal.policy: Controls.ScrollBar.AlwaysOff
+        theme: picker.theme
+        rows: picker.rows
+        perRow: picker.perRow
+        tone: picker.store.tone
+        marked: picker.editing ? picker.store.split(picker.store.bar) : []
+        onChosen: entry => picker.choose(entry)
+        onLeftAtTop: picker.field.forceActiveFocus()
+        onTyped: text => {
+            picker.field.forceActiveFocus()
+            picker.field.insert(picker.field.length, text)
+        }
 
-        EmojiGrid {
-            id: list
-            rows: picker.rows
-            perRow: picker.perRow
-            tone: picker.store.tone
-            marked: picker.editing ? picker.store.split(picker.store.bar) : []
-            onChosen: entry => picker.choose(entry)
-            onLeftAtTop: field.forceActiveFocus()
-            onTyped: text => {
-                field.forceActiveFocus()
-                field.insert(field.length, text)
-            }
+        T.ScrollBar.vertical: ThinScrollBar {
+            theme: picker.theme
+        }
+        Kirigami.WheelHandler {
+            target: list
+        }
 
-            Kirigami.PlaceholderMessage {
-                anchors.centerIn: parent
-                width: parent.width - Kirigami.Units.gridUnit * 2
-                visible: picker.searching && picker.rows.length === 0
-                text: "No emoji found"
-            }
+        EmptyNote {
+            anchors.centerIn: parent
+            width: parent.width - Kirigami.Units.gridUnit * 2
+            theme: picker.theme
+            visible: picker.searching && picker.rows.length === 0
+            text: "No emoji found"
         }
     }
 
-    Controls.Label {
+    Text {
         Layout.fillWidth: true
         text: list.name
+        textFormat: Text.PlainText
         elide: Text.ElideRight
-        font: Kirigami.Theme.smallFont
-        color: Kirigami.Theme.disabledTextColor
+        font: picker.theme.captionFont
+        color: picker.theme.colors.subtleText
     }
 }

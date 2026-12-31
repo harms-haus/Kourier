@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import QtQuick.Controls
+import org.kde.kirigami as Kirigami
 
 // Runs the real window on the stand-in models in `stubs`.
 TestCase {
@@ -178,7 +179,7 @@ TestCase {
         win.replyTo("m1", "Ann", "lunch?")
         verify(field.activeFocus || !win.active)
         waitForRendering(win.contentItem)
-        const composer = find(win.pageStack, item => item.app === win)
+        const composer = find(win.pageStack, item => item.emojiRequested !== undefined)
         verify(composer.height < win.height / 3, "leaves room for the messages")
         type("yes")
         win.doSendMessage()
@@ -197,5 +198,45 @@ TestCase {
         win.pendingConversationFilter = "ann"
         win.appState.logged_in = false
         compare(win.pendingConversationFilter, "")
+    }
+
+    function test_the_colors_change_at_once_and_are_kept() {
+        const page = win.pageStack.currentItem
+        const choose = name => find(win.menu.contentItem, item => item.text === name && item.click).click()
+        verify(Qt.colorEqual(page.background.color, win.theme.google.background))
+        verify(Qt.colorEqual(page.Kirigami.Theme.textColor, win.theme.google.text))
+
+        choose("System colors")
+        verify(Qt.colorEqual(page.background.color, win.theme.system.background))
+        verify(Qt.colorEqual(page.Kirigami.Theme.textColor, win.theme.system.text))
+        cleanup()
+        wait(50) // The window writes its settings on its way out.
+        init()
+        compare(win.theme.choice, "system")
+
+        choose("Google dark")
+        compare(win.theme.choice, "google")
+    }
+
+    function test_only_the_user_leaves_the_newest_message() {
+        for (let i = 0; i < 40; i++) {
+            win.messageListModel.append({
+                message_id: "m" + i, body: "A message that is long enough to need more lines in a narrow window",
+                from_me: false, sender_name: "Ann", sender_colour: "", avatar_url: "", shows_sender: false, group_place: "alone",
+                is_media: false, is_info: false, is_local: false, is_start_of_day: false, media_url: "", media_state: "ready",
+                thumbnail_url: "", mime_type: "", media_width: 0, media_height: 0, transport_type: 4, section_date: "Today",
+                time: "12:04", status: "read", reply_to: "", reply_name: "", reply_text: "", link_url: "", link_host: "",
+                link_title: "", link_text: "", link_image: "", reactions: ""
+            })
+        }
+        const list = find(win.pageStack, item => item.scrollToLatestMessage !== undefined)
+        list.scrollToLatestMessage()
+        for (const width of [480, 1100, 480]) {
+            win.width = width
+            wait(200)
+            tryVerify(() => list.atYEnd && win.userAtBottom)
+        }
+        mouseWheel(list, 100, 100, 0, 240)
+        tryVerify(() => !win.userAtBottom)
     }
 }

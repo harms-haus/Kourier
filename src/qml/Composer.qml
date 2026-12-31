@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
 import org.kourier
 
@@ -11,6 +10,7 @@ ColumnLayout {
     // The main window, which owns the text and sends it.
     required property var app
     required property ListModel attachments
+    readonly property Theme theme: app.theme
 
     property var gifs: GifSearch {}
 
@@ -19,13 +19,13 @@ ColumnLayout {
     signal emojiRequested(Item anchor)
 
     function focusField() {
-        sendField.forceActiveFocus()
+        message.field.forceActiveFocus()
     }
 
     // Puts text at the cursor, in place of the selection.
     function insert(text) {
-        sendField.remove(sendField.selectionStart, sendField.selectionEnd)
-        sendField.insert(sendField.cursorPosition, text)
+        message.field.remove(message.field.selectionStart, message.field.selectionEnd)
+        message.field.insert(message.field.cursorPosition, text)
     }
 
     function send() {
@@ -46,84 +46,18 @@ ColumnLayout {
 
     Flow {
         Layout.fillWidth: true
-        Layout.leftMargin: Kirigami.Units.largeSpacing
-        Layout.rightMargin: Kirigami.Units.largeSpacing
-        Layout.topMargin: composer.attachments.count > 0 ? Kirigami.Units.smallSpacing : 0
-        spacing: Kirigami.Units.smallSpacing
+        Layout.leftMargin: composer.theme.panelPadding
+        Layout.rightMargin: composer.theme.panelPadding
+        Layout.topMargin: Kirigami.Units.smallSpacing
+        spacing: Kirigami.Units.largeSpacing
         visible: composer.attachments.count > 0
 
         Repeater {
             model: composer.attachments
 
-            Rectangle {
-                id: thumbContainer
-                required property int index
-                required property string fileUrl
-                required property string thumbUrl
-
-                readonly property bool isVideoFile: {
-                    const lower = thumbContainer.fileUrl.toLowerCase()
-                    return lower.endsWith(".mp4") || lower.endsWith(".webm")
-                        || lower.endsWith(".3gp") || lower.endsWith(".3g2")
-                }
-
-                width: Kirigami.Units.gridUnit * 5
-                height: Kirigami.Units.gridUnit * 5
-                radius: Kirigami.Units.smallSpacing
-                color: Kirigami.Theme.alternateBackgroundColor
-                clip: true
-
-                // Image thumbnail
-                SafeImage {
-                    anchors.fill: parent
-                    source: thumbContainer.isVideoFile ? thumbContainer.thumbUrl : thumbContainer.fileUrl
-                    crop: true
-                    bound: 200
-                    visible: source.toString().length > 0
-                }
-
-                // Video play button overlay
-                Item {
-                    anchors.fill: parent
-                    visible: thumbContainer.isVideoFile
-
-                    Rectangle {
-                        anchors.fill: parent
-                        color: Qt.rgba(0, 0, 0, 0.3)
-                    }
-
-                    Kirigami.Icon {
-                        anchors.centerIn: parent
-                        width: Kirigami.Units.iconSizes.medium
-                        height: Kirigami.Units.iconSizes.medium
-                        source: "media-playback-start"
-                        color: "white"
-                    }
-                }
-
-                // Semi-transparent scrim behind the X
-                Rectangle {
-                    anchors.top: parent.top
-                    anchors.right: parent.right
-                    width: Kirigami.Units.gridUnit * 1.5
-                    height: Kirigami.Units.gridUnit * 1.5
-                    radius: width / 2
-                    color: Qt.rgba(0, 0, 0, 0.55)
-
-                    Kirigami.Icon {
-                        anchors.centerIn: parent
-                        width: Kirigami.Units.iconSizes.small
-                        height: Kirigami.Units.iconSizes.small
-                        source: "dialog-close"
-                        color: "white"
-                    }
-
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: composer.attachments.remove(thumbContainer.index)
-                    }
-                }
+            StagedFile {
+                theme: composer.theme
+                onRemoved: composer.attachments.remove(index)
             }
         }
     }
@@ -131,20 +65,23 @@ ColumnLayout {
     // The message being answered
     RowLayout {
         Layout.fillWidth: true
-        Layout.leftMargin: Kirigami.Units.largeSpacing
-        Layout.rightMargin: Kirigami.Units.largeSpacing
+        Layout.leftMargin: composer.theme.panelPadding
+        Layout.rightMargin: composer.theme.panelPadding
         Layout.topMargin: Kirigami.Units.smallSpacing
+        spacing: Kirigami.Units.smallSpacing
         visible: composer.app.replyId.length > 0
 
         QuoteBlock {
             Layout.fillWidth: true
+            theme: composer.theme
+            color: composer.theme.colors.field
             name: "Replying to " + composer.app.replyName
             body: composer.app.replyText
         }
-        Controls.ToolButton {
+        PillButton {
+            theme: composer.theme
             icon.name: "dialog-close"
             text: "Cancel reply"
-            display: Controls.AbstractButton.IconOnly
             onClicked: composer.app.cancelReply()
         }
     }
@@ -152,9 +89,10 @@ ColumnLayout {
     ComposerDrawer {
         id: drawer
         Layout.fillWidth: true
-        Layout.leftMargin: Kirigami.Units.largeSpacing
-        Layout.rightMargin: Kirigami.Units.largeSpacing
+        Layout.leftMargin: composer.theme.panelPadding
+        Layout.rightMargin: composer.theme.panelPadding
         Layout.topMargin: visible ? Kirigami.Units.largeSpacing : 0
+        theme: composer.theme
         gifs: composer.gifs
         maxHeight: composer.app.height / 2
         onDismissed: {
@@ -176,18 +114,18 @@ ColumnLayout {
         id: bar
 
         // The buttons keep this size and stay at the bottom while the text grows.
-        readonly property real buttonSize: Kirigami.Units.gridUnit * 2
+        readonly property real buttonSize: composer.theme.iconButton
 
         Layout.fillWidth: true
-        Layout.margins: Kirigami.Units.largeSpacing
+        Layout.margins: composer.theme.panelPadding
+        Layout.topMargin: Kirigami.Units.largeSpacing
         implicitHeight: row.implicitHeight + Kirigami.Units.smallSpacing * 2
         radius: buttonSize / 2 + Kirigami.Units.smallSpacing
-        Kirigami.Theme.colorSet: Kirigami.Theme.View
-        Kirigami.Theme.inherit: false
-        color: Kirigami.Theme.backgroundColor
-        border.color: sendField.activeFocus
-            ? Kirigami.Theme.highlightColor
-            : Kirigami.ColorUtils.linearInterpolation(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, 0.25)
+        color: composer.theme.colors.field
+        // Only after a key moved here. The cursor shows it the rest of the time.
+        border.width: message.field.activeFocus && [Qt.TabFocusReason, Qt.BacktabFocusReason].includes(message.field.focusReason)
+            ? composer.theme.focusWidth : 0
+        border.color: composer.theme.colors.accent
 
         RowLayout {
             id: row
@@ -195,8 +133,9 @@ ColumnLayout {
             anchors.margins: Kirigami.Units.smallSpacing
             spacing: Kirigami.Units.smallSpacing
 
-            ComposerButton {
-                size: bar.buttonSize
+            PillButton {
+                Layout.alignment: Qt.AlignBottom
+                theme: composer.theme
                 icon.name: drawer.page.length > 0 ? "dialog-close" : "list-add"
                 text: drawer.page.length > 0 ? "Close" : "Add a file or GIF"
                 onClicked: {
@@ -208,60 +147,44 @@ ColumnLayout {
                 }
             }
 
-            Controls.ScrollView {
+            MessageField {
+                id: message
                 Layout.fillWidth: true
                 Layout.maximumHeight: Kirigami.Units.gridUnit * 8
                 Layout.alignment: Qt.AlignVCenter
-
-                Controls.TextArea {
-                    id: sendField
-                    background: null
-                    leftPadding: 0
-                    rightPadding: 0
-                    // An emoji from the picker replaces it.
-                    persistentSelection: true
-                    placeholderText: composer.attachments.count > 0
-                        ? "Add a caption…"
-                        : "Type a message…"
-                    wrapMode: TextEdit.Wrap
-                    text: composer.app.outgoingText
-                    onTextChanged: {
-                        composer.app.outgoingText = text
-                        composer.app.noteTyping(text)
-                    }
-                    Keys.onEscapePressed: {
-                        if (drawer.page.length > 0) {
-                            drawer.dismissed()
-                        } else {
-                            composer.app.cancelReply()
-                        }
-                    }
-                    Keys.onReturnPressed: event => enter(event)
-                    Keys.onEnterPressed: event => enter(event)
-
-                    // Sends. With Shift it starts a new line.
-                    function enter(event) {
-                        event.accepted = !(event.modifiers & Qt.ShiftModifier)
-                        if (event.accepted) {
-                            composer.send()
-                        }
+                theme: composer.theme
+                field.placeholderText: composer.attachments.count > 0 ? "Add a caption…" : "Type a message…"
+                field.text: composer.app.outgoingText
+                field.onTextChanged: {
+                    composer.app.outgoingText = field.text
+                    composer.app.noteTyping(field.text)
+                }
+                onSubmitted: composer.send()
+                Keys.onEscapePressed: {
+                    if (drawer.page.length > 0) {
+                        drawer.dismissed()
+                    } else {
+                        composer.app.cancelReply()
                     }
                 }
             }
 
-            ComposerButton {
+            PillButton {
+                Layout.alignment: Qt.AlignBottom
+                theme: composer.theme
                 id: emojiButton
-                size: bar.buttonSize
                 icon.name: "smiley"
                 text: "Emoji"
                 onClicked: composer.emojiRequested(emojiButton)
             }
 
-            ComposerButton {
-                size: bar.buttonSize
+            PillButton {
+                Layout.alignment: Qt.AlignBottom
+                theme: composer.theme
                 icon.name: "document-send"
                 text: "Send"
-                accent: true
+                fill: enabled ? composer.theme.colors.accent : "transparent"
+                ink: enabled ? composer.theme.colors.accentInk : composer.theme.colors.subtleText
                 enabled: composer.app.outgoingText.trim().length > 0 || composer.attachments.count > 0
                 onClicked: composer.send()
             }

@@ -3,7 +3,7 @@ Kourier
 This is a Rust/CXX/Qt project using QML for the UI. It is a native KDE desktop client for Google Messages (the web UI for the Android app with SMS and RCS). The old name was gmessages-qt.
 
 As this tech stack is rather obscure, there are various references for you to learn from here. 
-In /references/kirigami-gallery, the various QML widgets which Kirigami are showcased. Whereever possible, use a Kirigami widget.
+In /references/kirigami-gallery, the various QML widgets which Kirigami are showcased. Use Kirigami for pages, units, icons and wheel scrolling. For controls, see "Look" below.
 
 In /references/cxx-qt/examples, the cxx-qt examples live. Inspect them for details on how to interface qt and rust.
 
@@ -16,6 +16,20 @@ Layout
 - `src/app_state`: thin Qt models on top of `backend`. `src/qml`: the interface.
 - `src/user_activity`: C++ type that tells when nobody has used the computer for a while. Nothing may be marked as read then.
 - QML tests: `XDG_CONFIG_HOME=$(mktemp -d) /usr/lib/qt6/bin/qmltestrunner -platform offscreen -import tests/qml/stubs -input tests/qml`. `/usr/bin/qmltestrunner` is Qt 5 on Arch. Without the folder, the tests use your real `~/.config/kourierrc`.
+- `tests/desktop/run.sh "1.25" command...` runs a command on a hidden KWin with real OpenGL at that scale. Use it for everything the offscreen tests cannot see, and for speed. Its session bus starts no services. A bus that does lets `xdg-desktop-portal-kde` and `ksecretd` crash there, and the user gets a crash notice for each.
+- `tests/desktop/check-scale.sh` checks pictures with round corners at scales from 1 to 2 and on a window that changes screens. Run it after a change to `SafeImage.qml` and after a new Qt version.
+
+Look
+- `src/qml/Theme.qml` holds the shared corners, gaps and fonts. `Scheme.qml` names every color. `GoogleScheme.qml` ("Google dark") and `SystemScheme.qml` ("System colors", made from the KDE scheme) fill the names in.
+- No other file sets a color. A new component takes `required property Theme theme` and uses `theme.colors.*`. For a new kind of surface, add a name to `Scheme.qml`, fill it in for both, and add its text to the pairs in `tests/qml/tst_theme.qml`: 4.5 for text, 3 for icons and focus marks.
+- Do not use controls from `QtQuick.Controls`. They bring the colors of the desktop, which are wrong under "Google dark". Take ours, or build on `QtQuick.Templates`: `PillButton`, `InputField`, `SearchPill`, `MessageField`, `MenuPanel` with `MenuEntry` and `MenuLine`, `TickBox`, `SeekBar`, `ThinScrollBar`, `Spinner`, `EmptyNote`, `WarningNote`, `SteadyPopup`.
+- Tooltips: only `Tip`, or `toolTip` of `PillButton`. Notices: only `notify()` of the main window.
+- A message or a conversation row is made many times. Put what few of them show in a `Loader`, and use no layers, blur or shadows there. All messages share one menu, `MessageMenu.qml`.
+- A window can be 360 pixels wide. Check new parts at that width, on a light and on a dark desktop.
+- On Wayland, `Screen.devicePixelRatio` is the next whole number. The real scale is `Window.window.devicePixelRatio`.
+- A pointer handler on a text item makes the text take every mouse button. For only a pointer shape there, use a `MouseArea` with `Qt.NoButton`.
+- A `ListView` gives the focus to its current row, and has `activeFocus` also when something inside a row has the focus.
+- In an inline `sourceComponent`, `name: name` finds the property of the new object and not the id outside. Give the id another name.
 
 Security rules
 - A session holds Google cookies, which open the whole Google account. Never print one or write it outside the keyring. Never print message text.
