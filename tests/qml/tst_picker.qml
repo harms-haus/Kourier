@@ -21,6 +21,7 @@ Item {
         }
     }
     SignalSpy { id: picked; signalName: "picked" }
+    SignalSpy { id: placed; signalName: "xChanged" }
 
     TestCase {
         name: "Picker"
@@ -209,11 +210,26 @@ Item {
             const right = item => item.mapToItem(picker, item.width, 0).x
             tryVerify(() => right(chip(e, "😅")) > right(chip(e, "😀")))
             for (const item of [e, chip(e, "🤣"), find(picker, i => i.text === "Done"), field()]) {
-                verify(right(item) <= picker.width, item)
+                tryVerify(() => right(item) <= picker.width, 5000, String(item))
             }
             verify(list.height >= list.width / 8 * 2, list.height)
             verify(list.mapToItem(picker, 0, list.height).y <= picker.height)
             compare(store.split(store.bar).length, data.count)
+        }
+
+        function test_only_a_new_order_slides() {
+            const e = editor()
+            const last = chip(e, "👎")
+            tryVerify(() => last.x > 0 && last.x === last.index * last.width)
+            placed.target = last
+            placed.clear()
+            picker.anchors.fill = undefined
+            picker.width = 326
+            tryVerify(() => last.width <= 326 / 8 && last.x === last.index * last.width)
+            verify(placed.count <= 2, placed.count)
+            verify(last.parent.move.enabled)
+            e.move(last.index, 0)
+            tryCompare(last, "x", 0)
         }
 
         function test_an_interrupted_drag_changes_nothing() {

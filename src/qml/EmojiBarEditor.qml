@@ -101,9 +101,14 @@ ColumnLayout {
 
                 readonly property real cell: Math.floor(view.width / editor.perRow)
                 readonly property real rowHeight: Math.round(Kirigami.Units.gridUnit * 2.2)
+                // The cell size that the emoji have their places for
+                property real placedCell: 0
 
                 columns: editor.perRow
+                onPositioningComplete: placedCell = cell
+                // Shows how the order changes. A new size moves the emoji at once.
                 move: Transition {
+                    enabled: grid.cell === grid.placedCell
                     NumberAnimation { properties: "x,y"; duration: Kirigami.Units.shortDuration }
                 }
 
