@@ -13,7 +13,7 @@ use gmessages_proto::{
 };
 use tokio::sync::{mpsc, watch};
 
-use crate::avatars::{Avatars, By};
+use crate::avatars::{Avatars, By, Fault};
 use crate::gif::{self, Gifs};
 use crate::keyring::Keyring;
 use crate::link::{LinkPreview, Links};
@@ -565,26 +565,33 @@ impl Backend {
         Some(path)
     }
 
-    /// Pictures of people. Those without one are left out.
-    pub async fn avatars(&self, ids: &[AvatarId]) -> HashMap<AvatarId, PathBuf> {
+    /// Pictures of people. Calls `show` with those that are here, and with more as they come.
+    pub async fn avatars(&self, ids: &[AvatarId], show: impl FnMut(HashMap<AvatarId, PathBuf>)) {
         let ask = |by, ids: Vec<String>| {
             let client = self.client();
             async move {
-                let client = client?;
+                let client = client.map_err(|_| Fault::Away("not connected"))?;
                 let found = match by {
                     By::Participant => client.participant_thumbnails(&ids).await,
                     By::Contact => client.contact_thumbnails(&ids).await,
                 };
-                // The text of an error can hold parts of an answer, and with it ids.
-                let found = found.map_err(|e| match e {
-                    gm::Error::Timeout => "the phone did not answer",
-                    e if e.is_transient() => "the network or the server failed",
-                    _ => "the phone or the server refused",
-                })?;
+                let found = found.map_err(|e| fault(&e))?;
                 Ok(found.into_iter().map(|t| (t.id, t.image)).collect())
             }
         };
-        self.avatars.get(ids, &self.cache, ask).await
+        self.avatars.get(ids, &self.cache, ask, show).await;
+    }
+}
+
+/// The text of an error can hold parts of an answer, and with it ids, so it stays out of the log. The
+/// server cannot read the questions, so its errors are never about one person.
+fn fault(e: &gm::Error) -> Fault {
+    match e {
+        gm::Error::PhoneRefused(_) | gm::Error::Decode(_) | gm::Error::Crypto(_) | gm::Error::InvalidInput(_) => {
+            Fault::Refused
+        }
+        gm::Error::Timeout => Fault::Away("the phone did not answer"),
+        _ => Fault::Away("the network or the server failed"),
     }
 }
 
@@ -611,6 +618,17 @@ async fn send(client: &Client, mut message: OutgoingMessage, tmp_id: String) -> 
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    #[test]
+    fn only_an_error_from_the_phone_is_about_one_person() {
+        let server = |status| gm::Error::Server { status, code: None, message: String::new(), details: vec![] };
+        for e in [gm::Error::Timeout, gm::Error::Closed, server(500), server(429)] {
+            assert!(matches!(fault(&e), Fault::Away(_)), "{e}");
+        }
+        for e in [gm::Error::PhoneRefused(String::new()), gm::Error::Decode(String::new())] {
+            assert_eq!(fault(&e), Fault::Refused, "{e}");
+        }
+    }
 
     /// Quitting during a logout used to leave the phone paired and the login saved.
     #[test]

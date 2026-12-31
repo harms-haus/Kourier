@@ -1,5 +1,6 @@
 use core::pin::Pin;
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
@@ -246,20 +247,19 @@ impl ffi::ConversationList {
         }
         let ui = self.qt_thread();
         backend().spawn(async move {
-            let found = backend().avatars(&missing).await;
-            if found.is_empty() {
-                return;
-            }
-            let _ = ui.queue(move |mut list| {
-                let urls = found.iter().map(|(id, path)| (id.clone(), file_url(path)));
-                list.as_mut().rust_mut().avatars.extend(urls);
-                for row in 0..list.shown.len() {
-                    let person = list.shown[row].others.first();
-                    if person.is_some_and(|p| found.contains_key(&p.avatar)) {
-                        list.as_mut().row_changed(row);
+            let show = |found: HashMap<AvatarId, PathBuf>| {
+                let _ = ui.queue(move |mut list| {
+                    let urls = found.iter().map(|(id, path)| (id.clone(), file_url(path)));
+                    list.as_mut().rust_mut().avatars.extend(urls);
+                    for row in 0..list.shown.len() {
+                        let person = list.shown[row].others.first();
+                        if person.is_some_and(|p| found.contains_key(&p.avatar)) {
+                            list.as_mut().row_changed(row);
+                        }
                     }
-                }
-            });
+                });
+            };
+            backend().avatars(&missing, show).await;
         });
     }
 

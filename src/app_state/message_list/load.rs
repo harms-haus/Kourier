@@ -1,8 +1,11 @@
 use core::pin::Pin;
+use std::collections::HashMap;
+use std::path::PathBuf;
+
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
 use kourier_backend::{backend, Cursor};
-use kourier_backend::model::{continues_past, newest_known, Message};
+use kourier_backend::model::{continues_past, newest_known, AvatarId, Message};
 
 use super::{find, Cached, Item, CACHED};
 use crate::app_state::utils::file_url;
@@ -224,17 +227,19 @@ impl ffi::MessageList {
                 list.all_changed();
             });
             let ids: Vec<_> = people.iter().map(|p| p.avatar.clone()).collect();
-            let found = backend().avatars(&ids).await;
-            let _ = ui.queue(move |mut list| {
-                if list.conversation != id {
-                    return;
-                }
-                let urls = people.into_iter().filter_map(|p| {
-                    Some((p.participant_id, file_url(found.get(&p.avatar)?)))
+            let show = |found: HashMap<AvatarId, PathBuf>| {
+                let with_picture = people.iter().filter_map(|p| Some((p.participant_id.clone(), found.get(&p.avatar)?.clone())));
+                let (paths, id): (Vec<_>, _) = (with_picture.collect(), id.clone());
+                let _ = ui.queue(move |mut list| {
+                    if list.conversation != id {
+                        return;
+                    }
+                    let urls = paths.into_iter().map(|(person, path)| (person, file_url(&path)));
+                    list.as_mut().rust_mut().avatars.extend(urls);
+                    list.all_changed();
                 });
-                list.as_mut().rust_mut().avatars.extend(urls);
-                list.all_changed();
-            });
+            };
+            backend().avatars(&ids, show).await;
         });
     }
 }

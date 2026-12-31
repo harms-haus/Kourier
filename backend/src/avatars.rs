@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use tokio::sync::watch;
 use tokio::task::JoinSet;
 
 use crate::media::Cache;
@@ -14,6 +15,8 @@ use crate::picture;
 
 /// How long to leave a phone alone that did not answer, unless it comes back earlier.
 const PAUSE: Duration = Duration::from_secs(60);
+/// The same for a person the phone gave only an error for.
+const REFUSED_PAUSE: Duration = Duration::from_secs(600);
 /// How many people to ask for alone at the same time.
 const AT_ONCE: usize = 4;
 
@@ -24,16 +27,37 @@ pub(crate) enum By {
     Contact,
 }
 
+impl By {
+    fn id(self, person: &AvatarId) -> &str {
+        match self {
+            By::Participant => &person.participant,
+            By::Contact => &person.contact,
+        }
+    }
+}
+
 /// An id, and the picture for it. The picture is empty for people without one.
 pub(crate) type Thumbnail = (String, Vec<u8>);
+
+/// Why there is no answer. The words go to the log, so they are always the same ones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Fault {
+    /// Nothing gets through, so more questions make no sense now.
+    Away(&'static str),
+    /// The phone gave an error for this question. It may answer the next one.
+    Refused,
+}
 
 #[derive(Default)]
 pub(crate) struct Avatars {
     /// `None` for people without a picture. Those the phone gave no answer for are not in here.
     known: Mutex<HashMap<AvatarId, Option<PathBuf>>>,
+    refused: Mutex<HashMap<AvatarId, Instant>>,
     failed_at: Mutex<Option<Instant>>,
     /// Several lists want the same people at the same time.
     asking: tokio::sync::Mutex<()>,
+    /// Changes when there are new pictures in `known`.
+    news: watch::Sender<()>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -41,63 +65,91 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Avatars {
-    /// The pictures that are there or that the phone has. People without one are left out.
-    pub async fn get<F, A>(&self, ids: &[AvatarId], cache: &Cache, ask: F) -> HashMap<AvatarId, PathBuf>
-    where
+    /// Calls `show` with the pictures that are there, and again whenever the phone gave more of them.
+    pub async fn get<F, A>(
+        &self,
+        ids: &[AvatarId],
+        cache: &Cache,
+        ask: F,
+        mut show: impl FnMut(HashMap<AvatarId, PathBuf>),
+    ) where
         F: Fn(By, Vec<String>) -> A,
-        A: Future<Output = Result<Vec<Thumbnail>, String>> + Send + 'static,
+        A: Future<Output = Result<Vec<Thumbnail>, Fault>> + Send + 'static,
     {
-        if !self.missing(ids).is_empty() {
-            let _asking = self.asking.lock().await;
-            // Another list may have asked in the meantime.
-            let missing = self.missing(ids);
-            let paused = lock(&self.failed_at).is_some_and(|at| at.elapsed() < PAUSE);
-            if !missing.is_empty() && !paused {
-                self.fetch(&missing, cache, ask).await;
+        let mut news = self.news.subscribe();
+        let mut work = std::pin::pin!(self.fetch_missing(ids, cache, ask));
+        let mut shown = HashSet::new();
+        let mut working = true;
+        while working {
+            let new = self.pictures(ids.iter().filter(|id| !shown.contains(*id)));
+            if !new.is_empty() {
+                shown.extend(new.keys().cloned());
+                show(new);
             }
+            working = tokio::select! {
+                biased;
+                Ok(()) = news.changed() => true,
+                () = &mut work => false,
+            };
         }
+        let rest = self.pictures(ids.iter().filter(|id| !shown.contains(*id)));
+        if !rest.is_empty() {
+            show(rest);
+        }
+    }
+
+    fn pictures<'a>(&self, ids: impl Iterator<Item = &'a AvatarId>) -> HashMap<AvatarId, PathBuf> {
         let known = lock(&self.known);
-        ids.iter().filter_map(|id| Some((id.clone(), known.get(id)?.clone()?))).collect()
+        ids.filter_map(|id| Some((id.clone(), known.get(id)?.clone()?))).collect()
     }
 
     fn missing(&self, ids: &[AvatarId]) -> Vec<AvatarId> {
         let known = lock(&self.known);
+        let refused = lock(&self.refused);
         let mut seen = HashSet::new();
-        ids.iter().filter(|id| !known.contains_key(id) && seen.insert(*id)).cloned().collect()
+        let is_missing = |id: &AvatarId| {
+            !known.contains_key(id) && refused.get(id).is_none_or(|at| at.elapsed() >= REFUSED_PAUSE)
+        };
+        ids.iter().filter(|id| is_missing(id) && seen.insert(*id)).cloned().collect()
     }
 
-    async fn fetch<F, A>(&self, ids: &[AvatarId], cache: &Cache, ask: F)
+    async fn fetch_missing<F, A>(&self, ids: &[AvatarId], cache: &Cache, ask: F)
     where
         F: Fn(By, Vec<String>) -> A,
-        A: Future<Output = Result<Vec<Thumbnail>, String>> + Send + 'static,
+        A: Future<Output = Result<Vec<Thumbnail>, Fault>> + Send + 'static,
     {
-        let mut answers = Answers::default();
-        let result = answers.collect(ids, ask).await;
-        *lock(&self.failed_at) = result.is_err().then(Instant::now);
-
-        let mut saved = 0;
-        for (id, image) in &answers.settled {
-            let path = save(cache, id, image);
-            saved += usize::from(path.is_some());
-            lock(&self.known).insert(id.clone(), path);
+        if self.missing(ids).is_empty() {
+            return;
         }
+        let _asking = self.asking.lock().await;
+        // Another list may have asked in the meantime.
+        let ids = self.missing(ids);
+        if ids.is_empty() || lock(&self.failed_at).is_some_and(|at| at.elapsed() < PAUSE) {
+            return;
+        }
+        let mut round = Round::new(self, cache);
+        let result = round.run(&ids, ask).await;
+        *lock(&self.failed_at) = result.is_err().then(Instant::now);
         // Only counts. Names, ids and numbers have no place in a log.
         eprintln!(
-            "avatars: asked {}, answered {}, with image {}, saved {saved} ({} only when asked alone, {} only by contact id)",
+            "avatars: asked {}, answered {}, refused {}, with image {}, saved {} ({} only when asked alone, {} only by contact id)",
             ids.len(),
-            answers.answered.len(),
-            answers.settled.values().filter(|image| !image.is_empty()).count(),
-            answers.alone,
-            answers.by_contact,
+            round.answered.len(),
+            round.refused.len(),
+            round.with_image.len(),
+            round.saved,
+            round.alone,
+            round.by_contact,
         );
-        if let Err(e) = result {
-            eprintln!("avatars: {e}");
+        if let Err(why) = result {
+            eprintln!("avatars: {why}");
         }
     }
 
     /// The phone is back.
     pub fn try_again(&self) {
         *lock(&self.failed_at) = None;
+        lock(&self.refused).clear();
     }
 
     pub fn forget(&self) {
@@ -112,77 +164,134 @@ fn save(cache: &Cache, id: &AvatarId, image: &[u8]) -> Option<PathBuf> {
     Some(path)
 }
 
-/// What the phone said about each person.
-#[derive(Default)]
-struct Answers {
-    /// Those we know enough about, with an empty picture for people without one.
-    settled: HashMap<AvatarId, Vec<u8>>,
-    /// Those that were in some answer, with or without a picture.
+/// The questions about some people, and what came of them.
+struct Round<'a> {
+    avatars: &'a Avatars,
+    cache: &'a Cache,
+    /// Those that were in some answer, with or without a picture
     answered: HashSet<AvatarId>,
-    /// How many pictures only the second and the third way brought.
+    with_image: HashSet<AvatarId>,
+    /// Those with an error to a question about them alone
+    refused: HashSet<AvatarId>,
+    saved: usize,
+    /// How many pictures only the second and the third way brought
     alone: usize,
     by_contact: usize,
 }
 
-impl Answers {
+impl<'a> Round<'a> {
+    fn new(avatars: &'a Avatars, cache: &'a Cache) -> Self {
+        Round {
+            avatars,
+            cache,
+            answered: HashSet::new(),
+            with_image: HashSet::new(),
+            refused: HashSet::new(),
+            saved: 0,
+            alone: 0,
+            by_contact: 0,
+        }
+    }
+
     /// Asks by participant id, like the web app. The phone leaves people out of an answer about
     /// several, although it has their pictures, so those get a question of their own. The contact id
-    /// is the last resort. After an error, whoever is not settled can be asked for again.
-    async fn collect<F, A>(&mut self, ids: &[AvatarId], ask: F) -> Result<(), String>
+    /// is the last resort. When nothing gets through, whoever is left can be asked for again.
+    async fn run<F, A>(&mut self, ids: &[AvatarId], ask: F) -> Result<(), &'static str>
     where
         F: Fn(By, Vec<String>) -> A,
-        A: Future<Output = Result<Vec<Thumbnail>, String>> + Send + 'static,
+        A: Future<Output = Result<Vec<Thumbnail>, Fault>> + Send + 'static,
     {
-        let with_participant: Vec<&AvatarId> = ids.iter().filter(|id| !id.participant.is_empty()).collect();
-        if !with_participant.is_empty() {
-            let all = with_participant.iter().map(|id| id.participant.clone()).collect();
-            self.take(By::Participant, &with_participant, ask(By::Participant, all).await?);
+        let people: Vec<&AvatarId> = ids.iter().filter(|id| !id.participant.is_empty()).collect();
+        self.ask_together(By::Participant, &people, &ask).await?;
+        if people.len() > 1 {
+            let left_out: Vec<_> = people.into_iter().filter(|id| !self.answered.contains(*id)).collect();
+            self.alone = self.ask_alone(By::Participant, &left_out, &ask).await?;
         }
-        if with_participant.len() > 1 {
-            let left_out: Vec<&AvatarId> =
-                with_participant.into_iter().filter(|id| !self.answered.contains(*id)).collect();
-            for some in left_out.chunks(AT_ONCE) {
-                let mut questions = JoinSet::new();
-                for id in some {
-                    questions.spawn(ask(By::Participant, vec![id.participant.clone()]));
-                }
-                let mut failed = None;
-                while let Some(answer) = questions.join_next().await {
-                    match answer.map_err(|_| "a question ended early".to_owned()).flatten() {
-                        Ok(found) => self.alone += self.take(By::Participant, some, found),
-                        Err(e) => failed = Some(e),
-                    }
-                }
-                failed.map_or(Ok(()), Err)?;
-            }
+
+        let people: Vec<&AvatarId> =
+            ids.iter().filter(|id| !id.contact.is_empty() && !self.with_image.contains(*id)).collect();
+        let before = self.with_image.len();
+        let refused = self.ask_together(By::Contact, &people, &ask).await?;
+        if refused && people.len() > 1 {
+            // One of them is enough for that.
+            self.ask_alone(By::Contact, &people, &ask).await?;
         }
-        let with_contact: Vec<&AvatarId> = ids
-            .iter()
-            .filter(|id| !id.contact.is_empty() && !self.settled.contains_key(*id))
-            .collect();
-        if !with_contact.is_empty() {
-            let all = with_contact.iter().map(|id| id.contact.clone()).collect();
-            self.by_contact = self.take(By::Contact, &with_contact, ask(By::Contact, all).await?);
+        self.by_contact = self.with_image.len() - before;
+
+        let mut known = lock(&self.avatars.known);
+        for id in ids.iter().filter(|id| !self.with_image.contains(*id) && !self.refused.contains(*id)) {
+            known.insert(id.clone(), None);
         }
-        for id in ids {
-            self.settled.entry(id.clone()).or_default();
-        }
+        let now = Instant::now();
+        let refused = self.refused.iter().filter(|id| !self.with_image.contains(*id));
+        lock(&self.avatars.refused).extend(refused.map(|id| (id.clone(), now)));
         Ok(())
     }
 
-    /// Keeps the pictures in an answer and counts them.
-    fn take(&mut self, by: By, asked: &[&AvatarId], found: Vec<Thumbnail>) -> usize {
-        let mut images = 0;
+    /// Returns whether the phone refused the question.
+    async fn ask_together<F, A>(&mut self, by: By, people: &[&AvatarId], ask: &F) -> Result<bool, &'static str>
+    where
+        F: Fn(By, Vec<String>) -> A,
+        A: Future<Output = Result<Vec<Thumbnail>, Fault>>,
+    {
+        if people.is_empty() {
+            return Ok(false);
+        }
+        match ask(by, people.iter().map(|id| by.id(id).to_owned()).collect()).await {
+            Ok(found) => self.take(by, people, found),
+            Err(Fault::Away(why)) => return Err(why),
+            Err(Fault::Refused) => {
+                if let [only] = people {
+                    self.refused.insert((*only).clone());
+                }
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Goes on after an error for one person. Returns how many pictures this brought.
+    async fn ask_alone<F, A>(&mut self, by: By, people: &[&AvatarId], ask: &F) -> Result<usize, &'static str>
+    where
+        F: Fn(By, Vec<String>) -> A,
+        A: Future<Output = Result<Vec<Thumbnail>, Fault>> + Send + 'static,
+    {
+        let before = self.with_image.len();
+        for some in people.chunks(AT_ONCE) {
+            let mut questions = JoinSet::new();
+            for &id in some {
+                let (question, id) = (ask(by, vec![by.id(id).to_owned()]), id.clone());
+                questions.spawn(async move { (question.await, id) });
+            }
+            let mut away = None;
+            while let Some(answer) = questions.join_next().await {
+                match answer {
+                    Ok((Ok(found), id)) => self.take(by, &[&id], found),
+                    Ok((Err(Fault::Refused), id)) => drop(self.refused.insert(id)),
+                    Ok((Err(Fault::Away(why)), _)) => away = Some(why),
+                    Err(_) => away = Some("a question ended early"),
+                }
+            }
+            if let Some(why) = away {
+                return Err(why);
+            }
+        }
+        Ok(self.with_image.len() - before)
+    }
+
+    /// Keeps the pictures in an answer, and lets the lists show them.
+    fn take(&mut self, by: By, asked: &[&AvatarId], found: Vec<Thumbnail>) {
         for (key, image) in found {
-            for &id in asked.iter().filter(|id| key == if by == By::Contact { &*id.contact } else { &*id.participant }) {
+            for &id in asked.iter().filter(|id| by.id(id) == key) {
                 self.answered.insert(id.clone());
-                if !image.is_empty() {
-                    images += 1;
-                    self.settled.insert(id.clone(), image.clone());
+                if !image.is_empty() && self.with_image.insert(id.clone()) {
+                    let path = save(self.cache, id, &image);
+                    self.saved += usize::from(path.is_some());
+                    lock(&self.avatars.known).insert(id.clone(), path);
                 }
             }
         }
-        images
+        self.avatars.news.send_replace(());
     }
 }
 
@@ -202,13 +311,16 @@ mod tests {
         pictures: Vec<&'static str>,
         /// Gives no answer to these questions
         silent: Vec<Question>,
+        /// Gives an error for every question with one of these ids
+        refuses: Vec<&'static str>,
         asked: Arc<Mutex<Vec<Question>>>,
     }
 
     impl Phone {
-        fn answer(&self, by: By, ids: Vec<String>) -> impl Future<Output = Result<Vec<Thumbnail>, String>> + use<> {
+        fn answer(&self, by: By, ids: Vec<String>) -> impl Future<Output = Result<Vec<Thumbnail>, Fault>> + use<> {
             lock(&self.asked).push((by, ids.clone()));
             let is_silent = self.silent.contains(&(by, ids.clone()));
+            let is_refused = ids.iter().any(|id| self.refuses.contains(&id.as_str()));
             let several = ids.len() > 1;
             let known = ids.into_iter().filter(|id| !(several && self.shy.contains(&id.as_str())));
             let found = known.map(|id| {
@@ -216,11 +328,18 @@ mod tests {
                 (id, image)
             });
             let found: Vec<_> = found.collect();
-            async move { if is_silent { Err("silent".into()) } else { Ok(found) } }
+            async move {
+                match (is_silent, is_refused) {
+                    (true, _) => Err(Fault::Away("silent")),
+                    (_, true) => Err(Fault::Refused),
+                    _ => Ok(found),
+                }
+            }
         }
 
         async fn get(&self, avatars: &Avatars, cache: &Cache, ids: &[AvatarId]) -> Vec<String> {
-            let found = avatars.get(ids, cache, |by, ids| self.answer(by, ids)).await;
+            let mut found = HashMap::new();
+            avatars.get(ids, cache, |by, ids| self.answer(by, ids), |new| found.extend(new)).await;
             assert!(found.values().all(|path| path.exists()));
             let mut found: Vec<_> = found.into_keys().map(|id| id.participant).collect();
             found.sort();
@@ -318,6 +437,79 @@ mod tests {
         }
     }
 
+    /// 40 people, all left out of the first answer or refused with it, and one that only gives errors.
+    #[tokio::test]
+    async fn an_error_for_one_person_stops_nobody_else() {
+        let names: Vec<&'static str> = (0..40).map(|i| &*i.to_string().leak()).collect();
+        let last = "c39";
+        for (name, refuses) in [("refused", vec!["2"]), ("refused-contact", vec!["2", "c2"])] {
+            let (avatars, cache) = setup(name);
+            let pictures: Vec<_> = names[3..39].iter().copied().chain([last]).collect();
+            let phone = Phone { pictures, shy: names.clone(), refuses, ..Default::default() };
+            let mut expected: Vec<_> = names[3..].to_vec();
+            expected.sort();
+            assert_eq!(phone.get(&avatars, &cache, &people(&names)).await, expected, "{name}");
+            let questions = phone.questions();
+            let alone = questions.iter().filter(|(by, ids)| *by == By::Participant && ids.len() == 1);
+            assert_eq!(alone.count(), 40, "{name}");
+
+            phone.get(&avatars, &cache, &people(&names)).await;
+            assert_eq!(phone.questions(), [], "{name}: not again for a while");
+            avatars.try_again();
+            phone.get(&avatars, &cache, &people(&names)).await;
+            assert_eq!(phone.questions()[0], by(By::Participant, &["2"]), "{name}: but it is not taken for none");
+            cache.clear().unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_silent_phone_stops_the_round() {
+        let (avatars, cache) = setup("stops");
+        let names = ["1", "2", "3", "4", "5", "6"];
+        let silent = vec![by(By::Participant, &["2"])];
+        let phone = Phone { pictures: vec!["1", "5"], shy: names.to_vec(), silent, ..Default::default() };
+        assert_eq!(phone.get(&avatars, &cache, &people(&names)).await, ["1"]);
+        assert_eq!(phone.questions().len(), 5, "all together, and the first four alone");
+        cache.clear().unwrap();
+    }
+
+    /// Also to a list that waits for the questions of another one.
+    #[tokio::test]
+    async fn pictures_show_before_the_last_question_is_answered() {
+        let (avatars, cache) = setup("at-once");
+        let phone = Phone { pictures: vec!["1", "2"], shy: vec!["2"], ..Default::default() };
+        let (first_shown, second_shown) = (tokio::sync::Notify::new(), tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let ask = |by, ids: Vec<String>| {
+            let waits = ids == ["2"];
+            let (answer, release) = (phone.answer(by, ids), release.clone());
+            async move {
+                if waits {
+                    release.notified().await;
+                }
+                answer.await
+            }
+        };
+        let ids = people(&["1", "2"]);
+        let names = |found: HashMap<AvatarId, PathBuf>| found.into_keys().map(|id| id.participant).collect::<Vec<_>>();
+        let (mut first, mut second) = (vec![], vec![]);
+        let all = async {
+            tokio::join!(
+                avatars.get(&ids, &cache, ask, |new| { first.push(names(new)); first_shown.notify_one() }),
+                avatars.get(&ids, &cache, ask, |new| { second.push(names(new)); second_shown.notify_one() }),
+                async {
+                    first_shown.notified().await;
+                    second_shown.notified().await;
+                    release.notify_one();
+                },
+            )
+        };
+        tokio::time::timeout(Duration::from_secs(10), all).await.expect("shown while a question is open");
+        assert_eq!(first, [["1"], ["2"]]);
+        assert_eq!(second, [["1"], ["2"]]);
+        cache.clear().unwrap();
+    }
+
     #[tokio::test]
     async fn two_lists_ask_only_once() {
         let (avatars, cache) = setup("twice");
@@ -333,7 +525,7 @@ mod tests {
     async fn a_file_that_could_fill_the_memory_is_no_picture() {
         let (avatars, cache) = setup("bad");
         let ask = |_, ids: Vec<String>| async move { Ok(vec![(ids[0].clone(), picture::png(60_000, 60_000))]) };
-        assert!(avatars.get(&people(&["1"]), &cache, ask).await.is_empty());
+        avatars.get(&people(&["1"]), &cache, ask, |_| panic!("nothing to show")).await;
         cache.clear().unwrap();
     }
 }
