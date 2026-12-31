@@ -2,7 +2,7 @@ use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
 use kourier_backend::backend;
-use kourier_backend::model::{set_own_reaction, Message};
+use kourier_backend::model::{same_emoji, set_own_reaction, Message};
 use serde_json::json;
 
 use crate::ffi;
@@ -26,18 +26,21 @@ impl ffi::MessageList {
         json!(list.collect::<Vec<_>>()).to_string()
     }
 
-    /// Reacts to a message. The same emoji again takes the reaction back.
-    pub fn react(mut self: Pin<&mut Self>, id: &QString, emoji: &QString) {
+    /// Reacts to a message. The same emoji again takes the reaction back. Returns whether this
+    /// adds a reaction.
+    pub fn react(mut self: Pin<&mut Self>, id: &QString, emoji: &QString) -> bool {
         let (id, emoji) = (id.to_string(), emoji.to_string());
-        let Some(row) = self.position(&id) else { return };
+        let Some(row) = self.position(&id) else { return false };
         // Without our own id we cannot tell whether we reacted before. One change at a time,
         // so that a failure can go back to what the phone knows.
         if self.own_ids.is_empty() || self.reacting.contains_key(&id) {
-            return self.failed(&QString::from("Kourier is still waiting for the phone."));
+            self.failed(&QString::from("Kourier is still waiting for the phone."));
+            return false;
         }
         let reactions = &self.items[row].message.reactions;
         let had = reactions.iter().find(|r| r.is_ours(&self.own_ids)).map(|r| r.emoji.clone());
-        let new = Some(emoji).filter(|e| had.as_ref() != Some(e));
+        let new = Some(emoji).filter(|e| !had.as_ref().is_some_and(|had| same_emoji(had, e)));
+        let adds = new.is_some();
 
         // Show it at once. The phone reports the message again when it is done.
         let own_ids = self.own_ids.clone();
@@ -64,5 +67,6 @@ impl ffi::MessageList {
                 }
             });
         });
+        adds
     }
 }

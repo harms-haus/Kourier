@@ -26,3 +26,14 @@ Go back to the published crate once it has the token support and these fixes.
 Unchanged from [wayland-protocols](https://gitlab.freedesktop.org/wayland/wayland-protocols),
 `staging/ext-idle-notify`, version 2 of the interface. Its license is MIT, in the file itself.
 `build.rs` generates code from it for `src/user_activity.cpp`.
+
+## Emoji
+
+`src/qml/emoji-data.js` is made by `tools/emoji-data.py` from these files. Their license is in
+`unicode-license.txt`, which is installed with the app.
+
+| File | SHA-256 |
+| --- | --- |
+| [emoji-test.txt](https://www.unicode.org/Public/18.0.0/emoji/emoji-test.txt) of Unicode 18.0 | `8f3735cda1f92a779d78af67cf86066bb1f07143dc22f2ac29394d9bc57ab21a` |
+| [annotations/en.xml](https://raw.githubusercontent.com/unicode-org/cldr/release-49/common/annotations/en.xml) of CLDR 49 | `14d0e9bb5003c085250df4ac7bd7ba1e26d92e74174d7a3a2f42dc16e07fb155` |
+| [annotationsDerived/en.xml](https://raw.githubusercontent.com/unicode-org/cldr/release-49/common/annotationsDerived/en.xml) of CLDR 49 | `a4a6c1a4c341d94179cb116623c5f44c47400a5bc55da483423ef7430ecf622e` |

@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import QtQuick.Controls
 
 // Runs the real window on the stand-in models in `stubs`.
 TestCase {

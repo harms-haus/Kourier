@@ -141,6 +141,24 @@ Kirigami.ApplicationWindow {
         root.messageListModel.clear()
     }
 
+    readonly property EmojiStore emojiStore: EmojiStore {}
+
+    EmojiPopup {
+        id: emojiPopup
+        store: root.emojiStore
+    }
+
+    readonly property ReactionPicker reactionBar: ReactionPicker {
+        fullPicker: emojiPopup
+        onPicked: (messageId, emoji) => root.react(messageId, emoji)
+    }
+
+    function react(messageId, emoji) {
+        if (root.messageListModel.react(messageId, emoji)) {
+            root.emojiStore.noteUsed(emoji)
+        }
+    }
+
     // Kirigami shows notifications as rich text, and an error can quote a server.
     function notify(text, duration) {
         root.showPassiveNotification(text.replace(/</g, "\u2039"), duration)

@@ -106,13 +106,20 @@ impl Reaction {
     }
 }
 
+/// Whether two texts are the same emoji. Phones and programs differ on the selector U+FE0F,
+/// which asks for the colored form.
+pub fn same_emoji(a: &str, b: &str) -> bool {
+    let plain = |s: &str| s.replace('\u{fe0f}', "");
+    plain(a) == plain(b)
+}
+
 /// Replaces our reaction, as the phone will. `None` removes it.
 pub fn set_own_reaction(list: &mut Vec<Reaction>, own_ids: &[String], emoji: Option<&str>) {
     for r in list.iter_mut() {
         r.by.retain(|id| !own_ids.contains(id));
     }
     if let (Some(emoji), Some(me)) = (emoji, own_ids.first()) {
-        match list.iter_mut().find(|r| r.emoji == emoji && !r.is_picture) {
+        match list.iter_mut().find(|r| same_emoji(&r.emoji, emoji) && !r.is_picture) {
             Some(r) => r.by.push(me.clone()),
             None => list.push(Reaction { emoji: emoji.to_owned(), by: vec![me.clone()], is_picture: false }),
         }
@@ -378,6 +385,15 @@ mod tests {
         sort_newest_first(&mut list);
         assert_eq!(list.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["new", "middle", "old"]);
         assert_eq!(newest_known(list.iter().map(|m| (m.id.as_str(), m.delivery))), Some("new"));
+    }
+
+    /// A heart from a phone can lack the selector that ours has.
+    #[test]
+    fn our_heart_joins_the_same_heart_from_a_phone() {
+        assert!(same_emoji("❤", "❤️") && !same_emoji("❤️", "🧡") && !same_emoji("👍", "👍🏽"));
+        let mut list = vec![Reaction { emoji: "❤".into(), by: vec!["ann".into()], is_picture: false }];
+        set_own_reaction(&mut list, &["me".into()], Some("❤️"));
+        assert_eq!(list, [Reaction { emoji: "❤".into(), by: vec!["ann".into(), "me".into()], is_picture: false }]);
     }
 
     #[test]

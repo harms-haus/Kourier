@@ -27,7 +27,11 @@ ListModel {
         replies.push(replyTo)
     }
     property var reacted: []
-    function react(id, emoji) { reacted.push(emoji) }
+    property bool addsReaction: true
+    function react(id, emoji) {
+        reacted.push(emoji)
+        return addsReaction
+    }
     function stop_link_previews() {}
     function row_of(id) { return -1 }
     function request_link_preview(id) { requested.push(id) }

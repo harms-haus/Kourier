@@ -13,6 +13,8 @@ Item {
     MessageList { id: model }
     property alias messageListModel: model
     property var mediaViewerDialog: ({})
+    property var reactionBar: ({ visible: false })
+    function react(id, emoji) { model.react(id, emoji) }
     readonly property string attack: '<img src="http://127.0.0.1:9/x">'
 
     Component {

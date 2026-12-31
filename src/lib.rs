@@ -187,7 +187,7 @@ mod ffi {
         fn send_message(self: Pin<&mut MessageList>, text: &QString, reply_to: &QString);
 
         #[qinvokable]
-        fn react(self: Pin<&mut MessageList>, message_id: &QString, emoji: &QString);
+        fn react(self: Pin<&mut MessageList>, message_id: &QString, emoji: &QString) -> bool;
 
         #[qinvokable]
         fn request_link_preview(self: Pin<&mut MessageList>, message_id: &QString);

@@ -37,3 +37,8 @@ install(
     DESTINATION ${KDE_INSTALL_ICONDIR}/hicolor/scalable/apps
     RENAME kourier.svg
 )
+
+install(
+    FILES vendor/unicode-license.txt
+    DESTINATION ${KDE_INSTALL_DATAROOTDIR}/licenses/kourier
+)

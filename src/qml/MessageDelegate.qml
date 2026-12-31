@@ -57,7 +57,7 @@ Item {
     readonly property bool canAnswer: transport_type === 4 && !is_local && !is_info
 
     function react(emoji) {
-        root.messageListModel.react(messageDelegate.message_id, emoji)
+        root.react(messageDelegate.message_id, emoji)
     }
 
     function reply() {
@@ -66,12 +66,8 @@ Item {
         root.replyTo(messageDelegate.message_id, messageDelegate.sender_name, text)
     }
 
-    ReactionPicker {
-        id: reactionPicker
-        parent: bubble
-        y: -height
-        x: messageDelegate.from_me ? bubble.width - width : 0
-        onPicked: emoji => messageDelegate.react(emoji)
+    function chooseReaction(button) {
+        root.reactionBar.showFor(messageDelegate.message_id, bubble, messageDelegate.from_me, button)
     }
 
     // Leaves room for the scroll bar.
@@ -480,10 +476,11 @@ Item {
                     }
 
                     Controls.MenuItem {
+                        id: reactEntry
                         text: "React…"
                         icon.name: "smiley"
                         enabled: messageDelegate.canAnswer
-                        onTriggered: reactionPicker.open()
+                        onTriggered: messageDelegate.chooseReaction(reactEntry)
                     }
 
                     Controls.MenuItem {
@@ -511,14 +508,15 @@ Item {
             // Shown while the pointer is on the message
             Row {
                 Layout.alignment: Qt.AlignVCenter
-                opacity: rowHover.hovered || reactionPicker.visible ? 1 : 0
+                opacity: rowHover.hovered || (root.reactionBar.visible && root.reactionBar.anchor === bubble) ? 1 : 0
                 visible: messageDelegate.canAnswer
 
                 Controls.ToolButton {
+                    id: reactButton
                     icon.name: "smiley"
                     text: "React"
                     display: Controls.AbstractButton.IconOnly
-                    onClicked: reactionPicker.open()
+                    onClicked: messageDelegate.chooseReaction(reactButton)
                 }
                 Controls.ToolButton {
                     icon.name: "mail-reply-sender"

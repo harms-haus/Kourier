@@ -1,0 +1,302 @@
+import QtQuick
+import QtTest
+import QtQuick.Controls
+import "../../src/qml/emoji.js" as Emoji
+
+// The reaction bar and the full picker, in the real window.
+TestCase {
+    id: test
+    name: "Reactions"
+
+    property var win
+    property var home
+    property var store
+
+    function init() {
+        const component = Qt.createComponent("../../src/qml/Main.qml")
+        compare(component.errorString(), "")
+        win = component.createObject(null)
+        verify(win)
+        store = win.emojiStore
+        win.appState.logged_in = true
+        win.visible = true
+        win.requestActivate()
+        win.openConversation("a", "Ann")
+        addMessages(["1", "2", "3"])
+        win.messageListModel.reacted = []
+        store.bar = store.defaultBar
+        store.recent = "🦀 ☕"
+        // Clicks and keys go to the window this is in.
+        home = parent
+        parent = win.contentItem
+        tryVerify(() => win.active)
+        waitForRendering(win.contentItem)
+    }
+
+    // Every other one is ours.
+    function addMessages(ids, body) {
+        for (const id of ids) {
+            win.messageListModel.append({
+                message_id: id, body: body || "Message " + id, from_me: Number(id) % 2 === 1, sender_name: "Ann", sender_colour: "",
+                avatar_url: "", shows_sender: false, is_media: false, is_info: false, is_local: false,
+                is_start_of_day: false, media_url: "", media_state: "ready", thumbnail_url: "", mime_type: "",
+                media_width: 0, media_height: 0, transport_type: 4, section_date: "Today", time: "12:04",
+                status: "received", reply_to: "", reply_name: "", reply_text: "", link_url: "", link_host: "",
+                link_title: "", link_text: "", link_image: "", reactions: ""
+            })
+        }
+    }
+
+    function cleanup() {
+        parent = home
+        win.actuallyQuit = true
+        win.destroy()
+    }
+
+    function find(item, matches) {
+        if (item.visible !== false && matches(item)) {
+            return item
+        }
+        for (const child of item.children) {
+            const found = find(child, matches)
+            if (found) {
+                return found
+            }
+        }
+        return null
+    }
+
+    function overlay() {
+        return win.contentItem.Overlay.overlay
+    }
+
+    function search() {
+        return find(overlay(), item => item.placeholderText === "Search emoji…")
+    }
+
+    function named(name) {
+        return find(overlay(), item => item.name === name && item.clicked !== undefined)
+    }
+
+    function openBar(id) {
+        const message = find(win.pageStack, item => item.message_id === (id || "2"))
+        const button = find(message, item => item.text === "React")
+        mouseClick(button)
+        tryVerify(() => win.reactionBar.opened)
+        return win.reactionBar
+    }
+
+    // Past the moment in which clicks do not count
+    function settle() {
+        wait(Application.styleHints.mouseDoubleClickInterval + 100)
+    }
+
+    function test_typing_works_after_the_plus() {
+        openBar()
+        mouseClick(named("More emoji"))
+        tryVerify(() => search())
+        settle()
+        verify(search().activeFocus)
+        for (const letter of "crab") {
+            keyClick(letter)
+        }
+        compare(search().text, "crab")
+        keyClick(Qt.Key_Return)
+        compare(win.messageListModel.reacted, ["🦀"])
+        compare(store.recent, "🦀 ☕")
+        tryVerify(() => !search())
+    }
+
+    function test_escape_closes_the_picker() {
+        openBar()
+        mouseClick(named("More emoji"))
+        settle()
+        keyClick(Qt.Key_Escape)
+        tryVerify(() => !search())
+        compare(win.messageListModel.reacted, [])
+    }
+
+    function test_the_keyboard_alone_works() {
+        const bar = openBar()
+        keyClick(Qt.Key_Right)
+        keyClick(Qt.Key_Return)
+        compare(win.messageListModel.reacted, ["❤️"])
+        verify(!bar.visible)
+        openBar()
+        for (let i = 0; i < 7; i++) {
+            keyClick(Qt.Key_Right)
+        }
+        keyClick(Qt.Key_Return)
+        keyClick(Qt.Key_Return) // Held a bit too long
+        tryVerify(() => search() && search().activeFocus)
+        compare(win.messageListModel.reacted.length, 1)
+    }
+
+    function test_the_menu_gives_the_bar_the_keyboard() {
+        const message = find(win.pageStack, item => item.message_id === "2")
+        mouseClick(find(message, item => item.text === "React").parent.parent, 60, 5, Qt.RightButton)
+        const entry = () => find(overlay(), item => item.text === "React…")
+        tryVerify(entry)
+        settle()
+        mouseClick(entry())
+        tryVerify(() => win.reactionBar.opened)
+        settle()
+        keyClick(Qt.Key_Right)
+        keyClick(Qt.Key_Return)
+        compare(win.messageListModel.reacted, ["❤️"])
+    }
+
+    function test_a_double_click_on_plus_sends_nothing_data() {
+        return [0, 100, 180, 300].map(gap => ({ tag: gap + " ms", gap: gap }))
+    }
+
+    function test_a_double_click_on_plus_sends_nothing(data) {
+        openBar()
+        const plus = named("More emoji")
+        const at = plus.mapToItem(test.parent, plus.width / 2, plus.height / 2)
+        mouseClick(test.parent, at.x, at.y)
+        wait(data.gap)
+        mouseClick(test.parent, at.x, at.y)
+        compare(win.messageListModel.reacted, [])
+        settle()
+        verify(search())
+        mouseClick(named("crab"))
+        compare(win.messageListModel.reacted, ["🦀"], "later clicks count")
+    }
+
+    function test_a_double_click_on_an_emoji_reacts_once() {
+        openBar()
+        mouseClick(named("More emoji"))
+        settle()
+        mouseDoubleClickSequence(named("crab"))
+        compare(win.messageListModel.reacted, ["🦀"])
+    }
+
+    // With a real click on the button or on the entry in the menu, and one more on the same spot
+    function doubleClickReact(message, menu) {
+        const button = find(message, item => item.text === "React")
+        let target = button
+        if (menu) {
+            // The visible part of a long one is at the height of the button.
+            const text = find(message, item => item.selectByMouse === true && item.width > 0)
+            const y = button.mapToItem(text, 0, button.height / 2).y
+            mouseClick(text, text.width / 2, Math.max(2, Math.min(text.height - 2, y)), Qt.RightButton)
+            tryVerify(() => target = find(overlay(), item => item.text === "React…"))
+            wait(250)
+        }
+        const at = target.mapToItem(overlay(), 0, 0, target.width, target.height)
+        const spot = Qt.point(at.x + at.width / 2, at.y + at.height / 2)
+        mouseClick(overlay(), spot.x, spot.y)
+        const bar = win.reactionBar
+        verify(bar.visible)
+        const content = bar.contentItem.mapToItem(overlay(), 0, 0, bar.contentItem.width, bar.contentItem.height)
+        verify(content.top >= 0 && content.bottom <= overlay().height, "inside the window")
+        verify(content.bottom <= at.top || content.top >= at.bottom, "beside the button")
+        wait(150)
+        mouseClick(overlay(), spot.x, spot.y)
+        wait(50)
+        return bar.visible
+    }
+
+    function test_a_double_click_on_react_sends_nothing_data() {
+        const data = []
+        for (const height of [630, 360]) {
+            for (const menu of [false, true]) {
+                for (const body of ["Hi", "A long message.\n".repeat(12)]) {
+                    data.push({ tag: `${height}, ${menu ? "menu" : "button"}, ${body.length > 9 ? "long" : "short"}`, height: height, menu: menu, body: body })
+                }
+            }
+        }
+        return data
+    }
+
+    function test_a_double_click_on_react_sends_nothing(data) {
+        win.width = 760
+        win.height = data.height
+        win.messageListModel.clear()
+        addMessages(Array.from({ length: 16 }, (_, i) => String(i)), data.body)
+        waitForRendering(win.contentItem)
+        const area = find(win.pageStack, item => item.indexAt !== undefined && item.model === win.messageListModel)
+        for (const count of [7, 16, 24, 40, 64]) {
+            store.bar = [].concat(...Emoji.groups().map(g => g.emoji)).slice(0, count).map(e => e.emoji).join(" ")
+            const shown = Array.from({ length: 16 }, (_, i) => find(area, item => item.message_id === String(i)))
+                .filter(message => {
+                    const button = message && find(message, item => item.text === "React")
+                    const y = button ? button.mapToItem(area, 0, button.height / 2).y : -1
+                    return y > 0 && y < area.height
+                })
+            const last = shown.length - 1
+            verify(last >= 0)
+            const tried = data.menu ? [shown[0], shown[last >> 1], shown[last]] : shown
+            for (const message of tried) {
+                const where = `${count} emoji, message ${message.message_id}`
+                verify(doubleClickReact(message, data.menu), where + ": stays open")
+                compare(win.messageListModel.reacted, [], where)
+                keyClick(Qt.Key_Escape)
+                tryVerify(() => !win.reactionBar.visible)
+            }
+        }
+    }
+
+    function test_a_removed_message_closes_its_picker() {
+        openBar()
+        win.messageListModel.remove(1)
+        tryVerify(() => !win.reactionBar.visible)
+        openBar("3")
+        mouseClick(named("More emoji"))
+        tryVerify(() => search())
+        win.messageListModel.remove(1)
+        tryVerify(() => !search())
+    }
+
+    function test_taking_a_reaction_back_is_no_use() {
+        win.messageListModel.addsReaction = false
+        win.react("2", "👍")
+        compare(store.recent, "🦀 ☕")
+        win.messageListModel.addsReaction = true
+        win.react("2", "👍")
+        compare(store.recent, "👍 🦀 ☕")
+    }
+
+    // Columns and rows, and where "+" is
+    function test_the_bar_wraps_after_eight_data() {
+        return [
+            { tag: "0", columns: 1, rows: 1, plus: [0, 0] },
+            { tag: "7", columns: 8, rows: 1, plus: [7, 0] },
+            { tag: "8", columns: 9, rows: 1, plus: [8, 0] },
+            { tag: "9", columns: 8, rows: 2, plus: [1, 1] },
+            { tag: "16", columns: 9, rows: 2, plus: [8, 1] },
+            { tag: "17", columns: 8, rows: 3, plus: [1, 2] },
+            { tag: "168", columns: 9, rows: 5, plus: [8, 4] }
+        ]
+    }
+
+    function test_the_bar_wraps_after_eight(data) {
+        win.height = 700
+        store.bar = [].concat(...Emoji.groups().map(g => g.emoji)).slice(0, Number(data.tag)).map(e => e.emoji).join(" ")
+        const content = openBar().contentItem
+        compare([content.implicitWidth / content.cell, content.implicitHeight / content.cell], [data.columns, data.rows])
+        const plus = named("More emoji")
+        compare([plus.x / content.cell, plus.y / content.cell], data.plus)
+        mouseClick(plus)
+        tryVerify(() => search())
+    }
+
+    function test_a_long_bar_stays_in_the_smallest_window() {
+        win.width = win.minimumWidth
+        win.height = win.minimumHeight
+        waitForRendering(win.contentItem)
+        const all = [].concat(...Emoji.groups().map(g => g.emoji)).slice(0, 168).map(e => e.emoji)
+        store.bar = all.join(" ")
+        openBar()
+        const plus = named("More emoji")
+        const at = plus.mapToItem(overlay(), 0, 0)
+        verify(at.y >= 0 && at.y + plus.height <= overlay().height && at.x + plus.width <= overlay().width)
+        for (let i = 0; i < 22; i++) {
+            keyClick(Qt.Key_Down)
+        }
+        keyClick(Qt.Key_Left)
+        keyClick(Qt.Key_Return)
+        compare(win.messageListModel.reacted, [all[167]], "the last one scrolls into view")
+    }
+}
