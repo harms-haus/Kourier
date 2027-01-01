@@ -224,6 +224,16 @@ WindowCase {
         wait(50)
     }
 
+    function test_a_slow_picture_is_sent_without_a_preview() {
+        begin()
+        win.messageListModel.slow = [picture]
+        board.holds = [picture]
+        keyClick(Qt.Key_V, Qt.ControlModifier)
+        compare(String(find(composer, item => item.sharpBound !== undefined).source), "")
+        keyClick(Qt.Key_Return)
+        compare(win.messageListModel.sent, [picture + "|"])
+    }
+
     function test_a_bad_picture_gives_a_note() {
         begin()
         board.failed("The picture is damaged.")

@@ -1,11 +1,18 @@
 //! Judges pictures before Qt decodes them.
 
 pub mod gif;
+mod jpeg;
+
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::Path;
 
 /// Refuses files that Qt could need a lot of memory for. Qt reads the size by itself and may
 /// disagree with us, so the QML has its own protection in `SafeImage.qml`.
 const MAX_RATIO: u32 = 20;
 const MAX_PIXELS: u64 = 64_000_000;
+/// No file to send is larger.
+const MAX_READ: u64 = 100 << 20;
 
 /// The extension for a picture that Qt can show without using too much memory. The type a
 /// sender claims does not count.
@@ -13,13 +20,26 @@ pub fn extension(data: &[u8]) -> Option<&'static str> {
     let brand = data.get(4..12).unwrap_or_default();
     let (extension, size) = match data {
         [0x89, b'P', b'N', b'G', ..] => ("png", png_size(data)),
-        [0xff, 0xd8, 0xff, ..] => ("jpg", jpeg(data)),
+        [0xff, 0xd8, 0xff, ..] => ("jpg", jpeg::size(data)),
         [b'G', b'I', b'F', b'8', ..] => ("gif", gif::size(data)),
         [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => ("webp", webp(data)),
         _ if [b"ftypheic", b"ftypheix", b"ftypmif1"].iter().any(|b| *b == brand) => ("heic", heif(data)),
         _ => return None,
     };
     size.filter(|&(w, h)| is_reasonable(w, h)).map(|_| extension)
+}
+
+/// Whether Qt can open a file of the user without being busy for long. Their own files may have any size
+/// and type. Of the types that Qt knows, only a JPEG can be small and slow.
+pub fn opens_quickly(file: &Path) -> io::Result<bool> {
+    let mut file = File::open(file)?;
+    let mut data = Vec::new();
+    file.by_ref().take(2).read_to_end(&mut data)?;
+    if data != [0xff, 0xd8] {
+        return Ok(true);
+    }
+    file.take(MAX_READ).read_to_end(&mut data)?;
+    Ok(jpeg::size(&data).is_some())
 }
 
 fn is_reasonable(width: u32, height: u32) -> bool {
@@ -43,29 +63,6 @@ fn le(data: &[u8], at: usize, len: usize) -> Option<u32> {
 fn png_size(data: &[u8]) -> Option<(u32, u32)> {
     let starts_well = data.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR");
     starts_well.then_some((be32(data, 16)?, be32(data, 20)?))
-}
-
-/// Walks the segments up to the frame header. Decoders skip what does not belong there, so
-/// anything odd ends the search.
-fn jpeg(data: &[u8]) -> Option<(u32, u32)> {
-    let mut at = 2;
-    loop {
-        if *data.get(at)? != 0xff {
-            return None;
-        }
-        match *data.get(at + 1)? {
-            0xff => at += 1, // Padding
-            0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf => {
-                return Some((be16(data, at + 7)?, be16(data, at + 5)?));
-            }
-            // Tables, application data and comments
-            0xc4 | 0xcc | 0xdb..=0xfe => {
-                let len = be16(data, at + 2)?;
-                at += 2 + usize::try_from(len).ok().filter(|&len| len >= 2)?;
-            }
-            _ => return None,
-        }
-    }
 }
 
 fn webp(data: &[u8]) -> Option<(u32, u32)> {
@@ -130,7 +127,7 @@ mod tests {
     #[test]
     fn knows_each_format() {
         let jpeg = b"\xff\xd8\xff\xe0\0\x04ab\xff\xc4\0\x03x\xff\xc2\0\x11\x08\0\x10\0\x20rest";
-        assert_eq!(super::jpeg(jpeg), Some((32, 16)));
+        assert_eq!(super::jpeg::size(jpeg), Some((32, 16)));
         assert_eq!(extension(jpeg), Some("jpg"));
         assert_eq!(extension(b"GIF89a\x10\0\x20\0"), Some("gif"));
         assert_eq!(extension(&png(10, 10)), Some("png"));
@@ -189,8 +186,24 @@ mod tests {
     }
 
     #[test]
+    fn slow_files_of_the_user_are_found_by_their_content() {
+        let path = std::env::temp_dir().join(format!("kourier-slow-{}.png", std::process::id()));
+        for (data, quick) in [
+            (jpeg::tests::jpeg(8000, 8000, 21), false),
+            (jpeg::tests::jpeg(12_000, 9000, 10), true),
+            (png(60_000, 60_000), true),
+            (vec![], true),
+        ] {
+            std::fs::write(&path, data).unwrap();
+            assert_eq!(opens_quickly(&path).unwrap(), quick);
+        }
+        std::fs::remove_file(&path).unwrap();
+        assert!(opens_quickly(&path).is_err());
+    }
+
+    #[test]
     fn refuses_what_is_no_picture_or_would_fill_the_memory() {
-        for bad in [png(1, 1500), png(1500, 1), png(0, 5), png(60_000, 60_000), vec![], b"<svg>".to_vec()] {
+        for bad in [jpeg::tests::jpeg(8000, 8000, 21), png(1, 1500), png(1500, 1), png(0, 5), png(60_000, 60_000), vec![], b"<svg>".to_vec()] {
             assert_eq!(extension(&bad), None);
         }
         assert_eq!(extension(&png(1080, 20_000)), Some("png"), "a long screenshot is fine");

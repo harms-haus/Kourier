@@ -73,8 +73,11 @@ impl ffi::Pasteboard {
         let (ui, stop, check) = (self.qt_thread(), self.stop.clone(), self.checks.clone());
         backend().spawn_blocking(move || {
             let name = uuid::Uuid::new_v4().to_string();
-            // SAFETY: `stop` lives longer than the call and is atomic.
-            let opens = |kind: &str| unsafe { ffi::picture_opens(&data, &QString::from(kind), stop.as_ptr()) };
+            let opens = |kind: &str| {
+                // The app may be closing by now, and Qt with it.
+                // SAFETY: `stop` lives longer than the call and is atomic.
+                !stop.load(Relaxed) && unsafe { ffi::picture_opens(&data, &QString::from(kind), stop.as_ptr()) }
+            };
             let result = backend().pasted().add(&name, data.as_slice(), opens);
             drop((data, check));
             let path = result.as_ref().ok().cloned();

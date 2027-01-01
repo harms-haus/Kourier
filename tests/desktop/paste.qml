@@ -7,6 +7,7 @@ import org.kourier
 //     many     pastes 20 times at once
 //     cancel   stops the check at once
 //     pick     adds the files named after it, as the file dialog would
+//     send     adds them, and sends them without a connection
 //     show     shows the files named after it, as the chat and the viewer would
 Window {
     id: win
@@ -17,6 +18,7 @@ Window {
     readonly property string mode: Qt.application.arguments[1] ?? ""
     readonly property var files: Qt.application.arguments.slice(2)
     property var results: []
+    property bool sending: mode === "send"
     property real last: 0
     property real longestStop: 0
     property real pasteTook: 0
@@ -44,6 +46,14 @@ Window {
         id: dialog
         app: app
         attachments: staged
+    }
+    Instantiator {
+        id: sent
+        model: app.messageListModel
+        QtObject {
+            required property string media_state
+            required property string media_url
+        }
     }
     Flow {
         anchors.fill: parent
@@ -85,15 +95,20 @@ Window {
         running: win.active
         onTriggered: {
             if (win.mode === "show") {
-                // As a file of KDE would warn. This has to stay.
+                // As a file of KDE would warn, and a word that only looks like an address. These have to stay.
                 console.warn("file:///usr/lib/qt6/qml/org/kde/Some.qml:5: TypeError")
+                console.warn("Could not load color profile: bad header")
             }
             win.longestStop = 0
             const can = board.can_paste()
             const start = Date.now()
             win.last = start
             let taken = true
-            if (win.mode === "pick") {
+            if (win.sending) {
+                app.messageListModel.load("1")
+                checked.start()
+            }
+            if (win.mode === "pick" || win.sending) {
                 win.files.forEach(url => dialog.stage(url))
             } else if (win.mode !== "show") {
                 for (let i = 0; i < (win.mode === "many" ? 20 : 1); i++) {
@@ -112,11 +127,34 @@ Window {
             done.start()
         }
     }
+    // After the files were looked at: what shows each one, and then what the chat has of it
+    Timer {
+        id: checked
+        interval: 1000
+        onTriggered: {
+            for (let i = 0; i < staged.count; i++) {
+                win.results.push(staged.get(i).thumbUrl ? "preview" : "no preview")
+                app.messageListModel.send_media(staged.get(i).fileUrl, "", "")
+            }
+            inChat.start()
+        }
+    }
+    Timer {
+        id: inChat
+        interval: 1000
+        onTriggered: {
+            for (let i = sent.count - 1; i >= 0; i--) {
+                const message = sent.objectAt(i)
+                win.results.push(message.media_state + (message.media_url ? " shown" : ""))
+            }
+            win.sending = false
+        }
+    }
     Timer {
         id: done
         interval: 50
         repeat: true
-        onTriggered: if (!board.busy) {
+        onTriggered: if (!board.busy && !win.sending) {
             stop()
             // The app takes addresses of files out of what it prints.
             console.log("RESULT " + win.results.join(" | ").replace(/file:/g, "<FILE>"))

@@ -88,8 +88,11 @@ impl ffi::MessageList {
         let (id, to) = (message.id.clone(), message.conversation_id.clone());
         let reply_to = message.reply_to.clone();
         let mut item = Item::from(message);
-        item.media_url = file_url(&path);
-        item.media_state = MediaState::Ready;
+        let is_picture = mime.starts_with("image/");
+        if !is_picture {
+            item.media_url = file_url(&path);
+            item.media_state = MediaState::Ready;
+        }
         let pasted = backend().pasted().take(&path);
         item.pasted = pasted.clone();
         self.as_mut().insert(0, item);
@@ -101,6 +104,11 @@ impl ffi::MessageList {
         }
         let ui = self.qt_thread();
         backend().spawn(async move {
+            if is_picture {
+                let shown = backend().cache().preview_of(&path).await;
+                let id = id.clone();
+                let _ = ui.queue(move |list| list.show_picture(&id, shown));
+            }
             let result = backend().send_file(&to, &path, caption, reply_to, id.clone(), &cancel).await;
             drop(pasted);
             let _ = ui.queue(move |list| list.finish_send(&id, result));
@@ -108,10 +116,20 @@ impl ffi::MessageList {
         true
     }
 
+    fn show_picture(self: Pin<&mut Self>, id: &str, file: Option<PathBuf>) {
+        self.edit(id, |item| match file {
+            Some(file) => {
+                item.media_url = file_url(&file);
+                item.media_state = MediaState::Ready;
+            }
+            None => item.media_state = MediaState::Failed,
+        });
+    }
+
     fn show_still(self: Pin<&mut Self>, id: String, video: PathBuf) {
         let ui = self.qt_thread();
         backend().spawn(async move {
-            if let Some(still) = backend().cache().thumbnail(&video).await {
+            if let Some(still) = backend().cache().preview_of(&video).await {
                 let _ = ui.queue(move |list| {
                     list.edit(&id, |item| item.thumbnail_url = file_url(&still));
                 });
@@ -119,12 +137,12 @@ impl ffi::MessageList {
         });
     }
 
-    /// Makes a still for a video the user is about to send.
+    /// Finds what to show for a picture or video the user is about to send. There may be nothing.
     pub fn request_thumbnail(self: Pin<&mut Self>, url: &QString) {
         let Some(path) = local_path(url) else { return };
         let (ui, url) = (self.qt_thread(), url.clone());
         backend().spawn(async move {
-            if let Some(still) = backend().cache().thumbnail(&path).await {
+            if let Some(still) = backend().cache().preview_of(&path).await {
                 let _ = ui.queue(move |list| list.thumbnail_ready(&url, &file_url(&still)));
             }
         });

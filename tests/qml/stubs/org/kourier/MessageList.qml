@@ -52,5 +52,12 @@ ListModel {
         return acceptFiles
     }
     function get_file_size(url) { return 1000 }
+    // Pictures that would take too long
+    property var slow: []
+    function request_thumbnail(url) {
+        if (!slow.includes(url)) {
+            thumbnail_ready(url, url)
+        }
+    }
     function send_typing() { typed += 1 }
 }

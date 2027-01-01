@@ -418,13 +418,5 @@ Kirigami.ApplicationWindow {
         function onMedia_ready(url, mimeType) {
             mediaViewer.show(url, mimeType)
         }
-
-        function onThumbnail_ready(fileUrl, thumbnailUrl) {
-            for (let i = 0; i < stagedAttachments.count; i++) {
-                if (stagedAttachments.get(i).fileUrl === fileUrl) {
-                    stagedAttachments.setProperty(i, "thumbUrl", thumbnailUrl)
-                }
-            }
-        }
     }
 }

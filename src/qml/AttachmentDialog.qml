@@ -21,8 +21,20 @@ FileDialog {
             return
         }
         attachments.append({ fileUrl: url, thumbUrl: "" })
-        if (/\.(mp4|webm|3gp|3g2)$/i.test(url)) {
+        // Anything else would only give a warning.
+        if (/\.(mp4|webm|3gp|3g2|png|jpe?g|gif|webp|bmp|tiff?|hei[cf]|avif)$/i.test(url)) {
             app.messageListModel.request_thumbnail(url)
+        }
+    }
+
+    readonly property Connections previews: Connections {
+        target: dialog.app.messageListModel
+        function onThumbnail_ready(fileUrl, thumbnailUrl) {
+            for (let i = 0; i < dialog.attachments.count; i++) {
+                if (dialog.attachments.get(i).fileUrl === fileUrl) {
+                    dialog.attachments.setProperty(i, "thumbUrl", thumbnailUrl)
+                }
+            }
         }
     }
 

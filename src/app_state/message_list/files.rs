@@ -21,7 +21,7 @@ impl ffi::MessageList {
         let wanted: Vec<_> = self
             .items
             .iter()
-            .filter(|i| i.media_url.is_empty() && i.thumbnail_url.is_empty())
+            .filter(|i| !i.message.is_local() && i.media_url.is_empty() && i.thumbnail_url.is_empty())
             .filter(|i| matches!(i.media_state, MediaState::Loading | MediaState::Offered))
             .filter_map(|i| Some((i.message.id.clone(), i.message.media.clone()?)))
             .collect();

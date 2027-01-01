@@ -16,9 +16,9 @@ qsizetype firstFile(const QString &message)
 {
     static const QString home = QDir::homePath() + QLatin1Char('/');
     static const QString qml = QUrl::fromLocalFile(QLibraryInfo::path(QLibraryInfo::QmlImportsPath) + QLatin1Char('/')).toString();
-    qsizetype address = message.indexOf(QLatin1String("file:"), 0, Qt::CaseInsensitive);
+    qsizetype address = message.indexOf(QLatin1String("file:/"), 0, Qt::CaseInsensitive);
     while (address >= 0 && QStringView(message).sliced(address).startsWith(qml)) {
-        address = message.indexOf(QLatin1String("file:"), address + qml.size(), Qt::CaseInsensitive);
+        address = message.indexOf(QLatin1String("file:/"), address + qml.size(), Qt::CaseInsensitive);
     }
     const qsizetype path = message.indexOf(home);
     return address < 0 || path < 0 ? qMax(address, path) : qMin(address, path);

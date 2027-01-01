@@ -40,6 +40,7 @@ Security rules
 - `backend/src/gif.rs` is the only code that talks to KLIPY. The user's key is part of the request address, so never print an address or an error of the HTTP client there. Search only after the user types.
 - Animated pictures need `AnimatedImage`, which has no `sourceSize`. Use it only for files from `gif.rs`, which checks their size.
 - A small GIF can unpack to billions of pixels, and Qt reads them all. `backend/src/picture/gif.rs` refuses such files. It follows Qt's reader, so check it again when that changes.
+- A small JPEG can have thousands of scans, and the decoder goes over the whole picture for each. `backend/src/picture/jpeg.rs` counts them as libjpeg does. The user's own files go through `preview_of` in `media.rs` before they are shown.
 - Show pictures from others only with `SafeImage.qml`. `Image` with a `sourceSize` can scale a tiny file up to gigabytes, and so does `Avatar` from Kirigami Addons.
 - Never run `ffmpeg` on a received file.
 - Names of files are private. Qt prints them in its warnings, so `src/log_filter.cpp` takes them out. It knows `file:` addresses and paths in the home folder. Code that goes past the log of Qt, as FFmpeg does, needs its own fix there.

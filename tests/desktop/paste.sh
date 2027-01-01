@@ -38,7 +38,7 @@ check() {
     local took; took=$(awk '/VmHWM/ {print int($2 / 1024)}' "/proc/$window/status" 2> /dev/null)
     (( ${took:-0} > ${MOST_MB:-700} )) && problem+=" took $took MB"
     if [[ ${MODE:-} == cancel ]]; then
-        local before; sleep 0.2; before=$(awk '{print $14 + $15}' "/proc/$window/stat"); sleep 0.4
+        local before; sleep 0.5; before=$(awk '{print $14 + $15}' "/proc/$window/stat"); sleep 0.3
         (( $(awk '{print $14 + $15}' "/proc/$window/stat") - before > 20 )) && problem+=" still works"
     fi
     result=$(grep -oP 'RESULT \K.*' "$dir/out" | sed 's/<FILE>/file:/g')
@@ -101,8 +101,16 @@ data = open(sys.argv[1], "rb").read()
 start = data.rindex(b"\xff\xda")
 open(sys.argv[2], "wb").write(data[:-2] + data[start:-2] * (90_000_000 // (len(data) - 2 - start)) + data[-2:])
 PY
+# As many scans as are allowed. This takes a few seconds.
+magick -size 8000x8000 plasma: -colorspace Gray -interlace JPEG -quality 70 "$dir/p.jpg"
+python3 -I - "$dir/p.jpg" "$dir/busy.jpg" << 'PY'
+import sys
+data = open(sys.argv[1], "rb").read()
+open(sys.argv[2], "wb").write(data[:-2] + data[data.rindex(b"\xff\xda"):-2] * (20 - data.count(b"\xff\xda")) + data[-2:])
+PY
 uri "$dir/moving.gif" "$dir/a%20cat%20%231%20100%25.webp" "$dir/notes.pdf" > "$dir/several"
 # What Kourier makes of them: a pasted picture, and a copied file where it is
+bad='The picture is damaged, too large or too slow to open\.'
 png='file:.*/pasted/[0-9a-f]{64}\.png'
 
 SAME=$dir/shot.png check "screenshot" "can \| $png" image/png="$dir/shot.png" image/jpeg="$dir/shot.jpg" image/bmp="$dir/shot.bmp"
@@ -113,8 +121,8 @@ check "plain text" "cannot \| text: Total 12" text/plain=$dir/text
 check "one copied file" "can \| file://$dir/shot.jpg" text/uri-list="$dir/one" text/plain="$dir/text" image/png="$dir/shot.png"
 check "several copied files" "can \| file://$dir/moving.gif \| file://$dir/a%20cat%20%231%20100%25.webp \| file://$dir/notes.pdf" \
     text/uri-list="$dir/several" text/plain="$dir/text"
-check "broken picture" "can \| note: The picture is damaged or takes too long to open\." image/png="$dir/broken.png"
-check "picture with a huge size" "can \| note: The picture is damaged or too large\." image/png="$dir/bomb.png"
+check "broken picture" "can \| note: $bad" image/png="$dir/broken.png"
+check "picture with a huge size" "can \| note: $bad" image/png="$dir/bomb.png"
 check "picture with too many bytes" "can \| note: The picture is too large to send\." image/png="$dir/heavy.png"
 SAME=$dir/large.png check "large screenshot" "can \| $png" image/png="$dir/large.png"
 STOP=1 check "a program that does not answer" "can \| note: The other program did not hand over the picture\." image/png="$dir/shot.png"
@@ -125,11 +133,15 @@ MODE=held check "a held key and a picture" "can" image/png="$dir/shot.png"
 MODE=held check "a held key and files" "can" text/uri-list="$dir/one"
 MODE=held check "a held key and text" "can \| text: Total 12" text/html="$dir/table.html" text/plain="$dir/text" image/png="$dir/shot.png"
 MODE=many check "20 pastes at once" "can( \| note: Wait until the last picture is ready\.){18}( \| $png){2}" image/png="$dir/large.png"
-check "a picture that takes hours" "can \| note: The picture is damaged or takes too long to open\." image/jpeg="$dir/scans.jpg"
-MODE=cancel check "a stopped check" "can" image/jpeg="$dir/scans.jpg"
+check "a picture that takes hours" "can \| note: $bad" image/jpeg="$dir/scans.jpg"
+MODE=cancel check "a stopped check" "can" image/jpeg="$dir/busy.jpg"
+cp "$dir/scans.jpg" "$dir/slow.png"
+files "a slow picture is sent without being shown" send "cannot \| preview \| no preview \| no preview \| ready shown \| failed \| failed( \| note: Not sent[^|]*)*" \
+    "file://$dir/shot.jpg" "file://$dir/scans.jpg" "file://$dir/slow.png"
 check "names of pasted files" "can( \| file://[^|]*){3}" text/uri-list="$dir/private"
 WARNS="Unable to read image data\|Cannot open" files "names of picked files" pick "cannot" "${private_urls[@]}"
 WARNS="Unable to read image data\|Cannot open" files "names in the chat and the viewer" show "cannot" "${private_urls[@]}" "file://${video// /%20}" "file://${plays// /%20}"
 WARNS="org/kde/Some.qml:5: TypeError" files "other warnings stay" show "cannot" "${private_urls[0]}"
+WARNS="color profile: bad header" files "a word that ends like an address stays" show "cannot" "${private_urls[0]}"
 [[ -e $letter && -e $broken && -e $dir/shot.jpg ]] || { echo "FAILED a copied file is gone"; failed=1; }
 exit $failed

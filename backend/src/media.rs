@@ -9,6 +9,8 @@ use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha256};
 
+use crate::picture;
+
 /// Most to fetch without being asked.
 pub const AUTO_LIMIT: usize = 20 << 20;
 /// Most to fetch after a click.
@@ -127,9 +129,20 @@ impl Cache {
         }
     }
 
+    /// What to show for a file that the user is about to send: a picture itself, or a still from a video.
+    /// Nothing when that fails or would take too long. The file can still be sent.
+    pub async fn preview_of(&self, file: &Path) -> Option<PathBuf> {
+        if mime_for(file).starts_with("video/") {
+            return self.thumbnail(file).await;
+        }
+        let file = file.to_owned();
+        let check = move || picture::opens_quickly(&file).unwrap_or(false).then_some(file);
+        tokio::task::spawn_blocking(check).await.ok()?
+    }
+
     /// A still from a video the user picked. Never call this on a received file: `ffmpeg`
     /// runs here without a sandbox.
-    pub async fn thumbnail(&self, video: &Path) -> Option<PathBuf> {
+    async fn thumbnail(&self, video: &Path) -> Option<PathBuf> {
         let video = video.canonicalize().ok()?;
         let still = self.path("still", video.to_str()?, "jpg");
         if still.exists() {

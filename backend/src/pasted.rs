@@ -13,6 +13,8 @@ pub(crate) const FOLDER: &str = "pasted";
 /// Most bytes in a picture, which is the limit of RCS.
 pub const LIMIT: usize = 100 << 20;
 
+const BAD: &str = "The picture is damaged, too large or too slow to open.";
+
 /// Deletes its file when it is dropped. Hold it while the file is being sent or shown.
 pub struct PastedFile(PathBuf);
 
@@ -59,10 +61,10 @@ impl Pasted {
             return Err("The picture is too large to send.");
         }
         let Some(extension) = picture::extension(data).filter(|e| *e != "heic") else {
-            return Err("The picture is damaged or too large.");
+            return Err(BAD);
         };
         if !opens(extension) {
-            return Err("The picture is damaged or takes too long to open.");
+            return Err(BAD);
         }
         let path = self.cache.path(FOLDER, name, extension);
         let file = PastedFile(path.clone());

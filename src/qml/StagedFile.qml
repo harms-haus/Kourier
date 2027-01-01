@@ -8,12 +8,10 @@ Item {
     required property Theme theme
     required property int index
     required property string fileUrl
+    // What to show for it, once that is known
     required property string thumbUrl
 
     readonly property bool isVideo: /\.(mp4|webm|3gp|3g2)$/i.test(fileUrl)
-
-    // Anything else would only give a warning.
-    readonly property bool isPicture: /\.(png|jpe?g|gif|webp|bmp|tiff?|hei[cf]|avif)$/i.test(fileUrl)
 
     signal removed()
 
@@ -30,7 +28,7 @@ Item {
     SafeImage {
         id: picture
         anchors.fill: parent
-        source: file.isVideo ? file.thumbUrl : file.isPicture ? file.fileUrl : ""
+        source: file.thumbUrl
         crop: true
         bound: 200
         radius: file.theme.cardRadius
