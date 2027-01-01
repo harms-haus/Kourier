@@ -50,6 +50,7 @@ Kirigami.Page {
                     anchors.fill: parent
                     anchors.bottomMargin: Kirigami.Units.smallSpacing
                     app: page.app
+                    onPasteRequested: composer.paste()
                 }
 
                 // Older messages are on their way.

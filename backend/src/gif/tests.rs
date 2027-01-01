@@ -164,10 +164,10 @@ async fn clearing_the_cache_keeps_what_waits_to_be_sent() {
     let cache = Cache::at(preview.parent().unwrap().parent().unwrap());
     let picture = cache.path("media", "1", "png");
     cache.write(&picture, b"x").unwrap();
-    cache.clear_except(CHOSEN).unwrap();
+    cache.clear_except(&[CHOSEN]).unwrap();
     assert!(file.exists() && !preview.exists() && !picture.exists());
     cache.clear().unwrap();
-    cache.clear_except(CHOSEN).unwrap();
+    cache.clear_except(&[CHOSEN]).unwrap();
 }
 
 #[test]

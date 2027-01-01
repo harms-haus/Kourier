@@ -1,4 +1,5 @@
 import QtQuick
+import org.kourier
 
 // The menu of a field, made when it is first needed. The field passes on two events:
 //     onPressed: event => menu.notePress(event)
@@ -9,6 +10,7 @@ Loader {
     required property Theme theme
     required property Item field
     property SpellSwitch spelling: null
+    property Pasteboard pasteboard: null
     readonly property bool open: item !== null && item.visible
 
     // For a mouse, Qt gives the place of the cursor and not of the pointer.
@@ -30,5 +32,6 @@ Loader {
         theme: loader.theme
         field: loader.field
         spelling: loader.spelling
+        pasteboard: loader.pasteboard
     }
 }

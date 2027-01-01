@@ -52,6 +52,7 @@ fn main() {
         "src/qml/QuoteBlock.qml",
         "src/qml/ReactionPicker.qml",
         "src/qml/ReactionRow.qml",
+        "src/qml/RemoveButton.qml",
         "src/qml/SafeImage.qml",
         "src/qml/Scheme.qml",
         "src/qml/SearchPill.qml",
@@ -78,6 +79,8 @@ fn main() {
         "src/qml/text.js",
     ]))
     .files(["src/lib.rs"])
+    .cpp_file("src/clipboard.cpp")
+    .cpp_file("src/log_filter.cpp")
     .cpp_file("src/user_activity.h")
     .cpp_file("src/user_activity.cpp")
     .include_dir("src")

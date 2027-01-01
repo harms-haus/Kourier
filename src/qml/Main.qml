@@ -97,6 +97,25 @@ Kirigami.ApplicationWindow {
         id: stagedAttachments
     }
 
+    readonly property Pasteboard pasteboard: Pasteboard {
+        onAdded: url => attachmentDialog.stage(url)
+        onFailed: text => root.notify(text, "long")
+    }
+
+    function unstage(index) {
+        const url = stagedAttachments.get(index).fileUrl
+        stagedAttachments.remove(index)
+        root.pasteboard.discard(url)
+    }
+
+    // No file may go to another conversation, also none that is still being pasted.
+    function unstageAll() {
+        root.pasteboard.cancel()
+        while (stagedAttachments.count > 0) {
+            root.unstage(0)
+        }
+    }
+
     function markOpenConversationRead() {
         root.messageListModel.mark_latest_as_read()
         root.conversationList.mark_conversation_read(root.selectedConversationId)
@@ -106,7 +125,7 @@ Kirigami.ApplicationWindow {
     function openConversation(id, name, person) {
         if (id !== root.selectedConversationId) {
             root.drafts[root.selectedConversationId] = root.outgoingText
-            stagedAttachments.clear()
+            root.unstageAll()
             root.selectedConversationId = id
             root.userAtBottom = true
             root.cancelReply()
@@ -140,7 +159,7 @@ Kirigami.ApplicationWindow {
         root.outgoingText = ""
         root.cancelReply()
         root.drafts = {}
-        stagedAttachments.clear()
+        root.unstageAll()
         root.pendingConversationFilter = ""
         filterDebounce.stop()
         root.messageListModel.clear()

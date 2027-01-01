@@ -1,10 +1,10 @@
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QQuickStyle, QString, QUrl};
 use cxx_qt_lib_extras::QApplication;
-use kourier as _;
 use std::env;
 
 fn main() {
     kourier_backend::disable_core_dumps();
+    kourier::hide_file_names_in_log();
     cxx_qt::init_crate!(kourier);
     cxx_qt::init_qml_module!("org.kourier");
 

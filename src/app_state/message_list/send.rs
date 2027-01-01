@@ -90,6 +90,8 @@ impl ffi::MessageList {
         let mut item = Item::from(message);
         item.media_url = file_url(&path);
         item.media_state = MediaState::Ready;
+        let pasted = backend().pasted().take(&path);
+        item.pasted = pasted.clone();
         self.as_mut().insert(0, item);
 
         let cancel = CancelToken::new();
@@ -100,6 +102,7 @@ impl ffi::MessageList {
         let ui = self.qt_thread();
         backend().spawn(async move {
             let result = backend().send_file(&to, &path, caption, reply_to, id.clone(), &cancel).await;
+            drop(pasted);
             let _ = ui.queue(move |list| list.finish_send(&id, result));
         });
         true
@@ -127,9 +130,11 @@ impl ffi::MessageList {
         });
     }
 
+    /// -1 for a folder or anything else that is not a file.
     pub fn get_file_size(&self, url: &QString) -> i64 {
         local_path(url)
             .and_then(|path| std::fs::metadata(path).ok())
+            .filter(|meta| meta.is_file())
             .map_or(-1, |meta| meta.len() as i64)
     }
 

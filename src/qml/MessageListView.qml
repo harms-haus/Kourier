@@ -10,6 +10,9 @@ ListView {
     required property var app
     readonly property Theme theme: app.theme
 
+    // Goes to where messages are written.
+    signal pasteRequested()
+
     model: app.messageListModel
     clip: true
     boundsBehavior: Flickable.StopAtBounds
@@ -113,6 +116,13 @@ ListView {
         }
     }
     Keys.onPressed: event => {
+        if (event.matches(StandardKey.Paste)) {
+            event.accepted = true
+            if (!event.isAutoRepeat) {
+                pasteRequested()
+            }
+            return
+        }
         const arrows = [Qt.Key_Up, Qt.Key_Down, Qt.Key_PageUp, Qt.Key_PageDown]
         if (!ring && arrows.includes(event.key)) {
             startInView()

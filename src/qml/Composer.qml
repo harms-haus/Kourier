@@ -28,7 +28,16 @@ ColumnLayout {
         message.field.insert(message.field.cursorPosition, text)
     }
 
+    // From elsewhere in the conversation
+    function paste() {
+        focusField()
+        message.paste(false)
+    }
+
     function send() {
+        if (app.pasteboard.busy) {
+            return // The picture would stay behind.
+        }
         drawer.close()
         app.doSendMessage()
         focusField()
@@ -50,14 +59,32 @@ ColumnLayout {
         Layout.rightMargin: composer.theme.panelPadding
         Layout.topMargin: Kirigami.Units.smallSpacing
         spacing: Kirigami.Units.largeSpacing
-        visible: composer.attachments.count > 0
+        visible: composer.attachments.count > 0 || pasting.active
 
         Repeater {
             model: composer.attachments
 
             StagedFile {
                 theme: composer.theme
-                onRemoved: composer.attachments.remove(index)
+                onRemoved: composer.app.unstage(index)
+            }
+        }
+        // A pasted picture on its way
+        Loader {
+            id: pasting
+            active: composer.app.pasteboard.busy
+            sourceComponent: Item {
+                implicitWidth: Kirigami.Units.gridUnit * 5
+                implicitHeight: implicitWidth
+                Spinner {
+                    anchors.centerIn: parent
+                    theme: composer.theme
+                }
+                RemoveButton {
+                    theme: composer.theme
+                    text: "Stop pasting"
+                    onClicked: composer.app.pasteboard.cancel()
+                }
             }
         }
     }
@@ -153,6 +180,7 @@ ColumnLayout {
                 Layout.maximumHeight: Kirigami.Units.gridUnit * 8
                 Layout.alignment: Qt.AlignVCenter
                 theme: composer.theme
+                pasteboard: composer.app.pasteboard
                 field.placeholderText: composer.attachments.count > 0 ? "Add a caption…" : "Type a message…"
                 field.text: composer.app.outgoingText
                 field.onTextChanged: {
@@ -185,7 +213,7 @@ ColumnLayout {
                 text: "Send"
                 fill: enabled ? composer.theme.colors.accent : "transparent"
                 ink: enabled ? composer.theme.colors.accentInk : composer.theme.colors.subtleText
-                enabled: composer.app.outgoingText.trim().length > 0 || composer.attachments.count > 0
+                enabled: !pasting.active && (composer.app.outgoingText.trim().length > 0 || composer.attachments.count > 0)
                 onClicked: composer.send()
             }
         }

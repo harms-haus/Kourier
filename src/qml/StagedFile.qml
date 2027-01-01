@@ -12,6 +12,9 @@ Item {
 
     readonly property bool isVideo: /\.(mp4|webm|3gp|3g2)$/i.test(fileUrl)
 
+    // Anything else would only give a warning.
+    readonly property bool isPicture: /\.(png|jpe?g|gif|webp|bmp|tiff?|hei[cf]|avif)$/i.test(fileUrl)
+
     signal removed()
 
     width: Kirigami.Units.gridUnit * 5
@@ -27,7 +30,7 @@ Item {
     SafeImage {
         id: picture
         anchors.fill: parent
-        source: file.isVideo ? file.thumbUrl : file.fileUrl
+        source: file.isVideo ? file.thumbUrl : file.isPicture ? file.fileUrl : ""
         crop: true
         bound: 200
         radius: file.theme.cardRadius
@@ -51,15 +54,8 @@ Item {
         }
     }
 
-    PillButton {
-        anchors.top: parent.top
-        anchors.right: parent.right
-        anchors.margins: Kirigami.Units.smallSpacing / 2
+    RemoveButton {
         theme: file.theme
-        size: file.theme.smallIconButton
-        fill: file.theme.colors.scrim
-        ink: file.theme.colors.scrimInk
-        icon.name: "dialog-close"
         text: "Remove file"
         onClicked: file.removed()
     }

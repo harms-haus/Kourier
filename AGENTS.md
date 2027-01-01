@@ -17,6 +17,7 @@ Layout
 - `src/user_activity`: C++ type that tells when nobody has used the computer for a while. Nothing may be marked as read then.
 - QML tests: `XDG_CONFIG_HOME=$(mktemp -d) /usr/lib/qt6/bin/qmltestrunner -platform offscreen -import tests/qml/stubs -input tests/qml`. `/usr/bin/qmltestrunner` is Qt 5 on Arch. Without the folder, the tests use your real `~/.config/kourierrc`.
 - `tests/desktop/run.sh "1.25" command...` runs a command on a hidden KWin with real OpenGL at that scale. Use it for everything the offscreen tests cannot see, and for speed. Its session bus starts no services. A bus that does lets `xdg-desktop-portal-kde` and `ksecretd` crash there, and the user gets a crash notice for each.
+- `tests/desktop/paste.sh` pastes with the real Wayland clipboard there, through `examples/pasteboard.rs`. Run it after a change to `src/clipboard.cpp`, `pasteboard.rs`, `backend/src/clipboard.rs` or `backend/src/pasted.rs`.
 - `tests/desktop/check-scale.sh` checks pictures with round corners at scales from 1 to 2 and on a window that changes screens. Run it after a change to `SafeImage.qml` and after a new Qt version.
 
 Look
@@ -41,6 +42,8 @@ Security rules
 - A small GIF can unpack to billions of pixels, and Qt reads them all. `backend/src/picture/gif.rs` refuses such files. It follows Qt's reader, so check it again when that changes.
 - Show pictures from others only with `SafeImage.qml`. `Image` with a `sourceSize` can scale a tiny file up to gigabytes, and so does `Avatar` from Kirigami Addons.
 - Never run `ffmpeg` on a received file.
+- Names of files are private. Qt prints them in its warnings, so `src/log_filter.cpp` takes them out. It knows `file:` addresses and paths in the home folder. Code that goes past the log of Qt, as FFmpeg does, needs its own fix there.
+- Read the contents of the clipboard only when the user pastes, and never print them or the name of a copied file. Only `backend/src/pasted.rs` deletes files of pasted pictures, and it knows only those it made.
 
 Standards
 - Maintainable, readable, well-structured code

@@ -6,6 +6,9 @@ pub use app_state::AppStateRust;
 pub use app_state::ConversationListRust;
 pub use app_state::GifSearchRust;
 pub use app_state::MessageListRust;
+pub use app_state::PasteboardRust;
+
+pub use ffi::hide_file_names_in_log;
 
 #[cxx_qt::bridge]
 mod ffi {
@@ -24,6 +27,36 @@ mod ffi {
 
         include!("cxx-qt-lib/qhash.h");
         type QHash_i32_QByteArray = cxx_qt_lib::QHash<cxx_qt_lib::QHashPair_i32_QByteArray>;
+
+        include!("cxx-qt-lib/qstringlist.h");
+        type QStringList = cxx_qt_lib::QStringList;
+
+        include!("cxx-qt-lib/qbytearray.h");
+        type QByteArray = cxx_qt_lib::QByteArray;
+    }
+
+    unsafe extern "C++" {
+        include!("clipboard.h");
+
+        #[rust_name = "clipboard_formats"]
+        fn clipboardFormats() -> QStringList;
+        #[rust_name = "clipboard_text"]
+        fn clipboardText() -> QString;
+        #[rust_name = "clipboard_html"]
+        fn clipboardHtml() -> QString;
+        #[rust_name = "clipboard_files"]
+        fn clipboardFiles() -> QStringList;
+        #[rust_name = "clipboard_data"]
+        fn clipboardData(format: &QString) -> QByteArray;
+        /// # Safety
+        /// `stop` has to be valid, and may change only atomically.
+        #[rust_name = "picture_opens"]
+        unsafe fn pictureOpens(data: &QByteArray, format: &QString, stop: *const bool) -> bool;
+
+        include!("log_filter.h");
+
+        #[rust_name = "hide_file_names_in_log"]
+        fn hideFileNamesInLog();
     }
 
     // ── AppState ─────────────────────────────────────────────────
@@ -119,6 +152,37 @@ mod ffi {
     }
 
     impl cxx_qt::Threading for GifSearch {}
+
+    // ── Pasteboard ───────────────────────────────────────────────
+
+    extern "RustQt" {
+        /// `busy` while a pasted picture is being checked and saved.
+        #[qobject]
+        #[qml_element]
+        #[qproperty(bool, busy)]
+        type Pasteboard = super::PasteboardRust;
+
+        #[qinvokable]
+        fn can_paste(self: &Pasteboard) -> bool;
+
+        #[qinvokable]
+        fn paste(self: Pin<&mut Pasteboard>, repeated: bool) -> bool;
+
+        #[qinvokable]
+        fn cancel(self: Pin<&mut Pasteboard>);
+
+        #[qinvokable]
+        fn discard(self: Pin<&mut Pasteboard>, url: &QString);
+
+        /// A file to send with the next message.
+        #[qsignal]
+        fn added(self: Pin<&mut Pasteboard>, url: &QString);
+
+        #[qsignal]
+        fn failed(self: Pin<&mut Pasteboard>, text: &QString);
+    }
+
+    impl cxx_qt::Threading for Pasteboard {}
 
     // ── ConversationList ─────────────────────────────────────────
 

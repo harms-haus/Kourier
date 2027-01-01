@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, SystemTime};
@@ -56,7 +56,9 @@ impl Cache {
     }
 
     fn create_dir(&self) -> io::Result<()> {
-        fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.dir)
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.dir)?;
+        // It may have been there before.
+        fs::set_permissions(&self.dir, fs::Permissions::from_mode(0o700))
     }
 
     /// Writes a file that appears only once complete.
@@ -80,8 +82,8 @@ impl Cache {
         }
     }
 
-    /// Clears all but one folder.
-    pub(crate) fn clear_except(&self, folder: &str) -> io::Result<()> {
+    /// Clears all but some folders.
+    pub(crate) fn clear_except(&self, folders: &[&str]) -> io::Result<()> {
         let entries = match fs::read_dir(&self.dir) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             entries => entries?,
@@ -89,7 +91,7 @@ impl Cache {
         for entry in entries {
             let entry = entry?;
             if entry.file_type()?.is_dir() {
-                if entry.file_name() != folder {
+                if !folders.iter().any(|f| entry.file_name() == *f) {
                     fs::remove_dir_all(entry.path())?;
                 }
             } else {
@@ -178,7 +180,6 @@ pub fn mime_for(path: &Path) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     fn cache(name: &str) -> Cache {
         Cache::for_test(name).0
@@ -199,6 +200,9 @@ mod tests {
         c.write(&path, b"x").unwrap();
         let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!((mode(&c.dir), mode(&path)), (0o700, 0o600));
+        fs::set_permissions(&c.dir, fs::Permissions::from_mode(0o755)).unwrap();
+        c.write(&path, b"x").unwrap();
+        assert_eq!(mode(&c.dir), 0o700, "also a folder from before");
         c.clear().unwrap();
         c.clear().unwrap();
         assert!(!path.exists());

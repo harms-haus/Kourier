@@ -13,7 +13,7 @@ FileDialog {
         const maxBytes = 100 * 1024 * 1024 // The RCS limit
         const size = app.messageListModel.get_file_size(url)
         if (size < 0) {
-            app.notify("Could not read file info", "short")
+            app.notify("Could not read this. Folders cannot be added.", "short")
             return
         }
         if (size > maxBytes) {

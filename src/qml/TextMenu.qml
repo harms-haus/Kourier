@@ -1,4 +1,5 @@
 import QtQuick
+import org.kourier
 
 // What can be done with the text of a field, with corrections for a misspelled word.
 // It does the same as the menu of the KDE style, which cannot take our colors.
@@ -11,11 +12,15 @@ MenuPanel {
     property SpellSwitch spelling: null
     readonly property var checker: spelling ? spelling.checker : null
     property bool onMisspelled: false
+    // Takes pictures and files for a field that has use for them
+    property Pasteboard pasteboard: null
+    property bool hasPicture: false
     readonly property bool secret: field.echoMode !== undefined && field.echoMode !== TextInput.Normal
     readonly property bool hasSelection: field.selectedText.length > 0
     property list<string> suggestions
 
     function openAt(x, y) {
+        hasPicture = pasteboard !== null && pasteboard.can_paste()
         const at = field.positionAt(x, y)
         const onSelection = hasSelection && at >= field.selectionStart && at <= field.selectionEnd
         // This also tells the checker which word it is about, but it gives up the selection.
@@ -105,8 +110,12 @@ MenuPanel {
         text: "Paste"
         hint: "Ctrl+V"
         icon.name: "edit-paste-symbolic"
-        enabled: menu.field.canPaste
-        onTriggered: menu.field.paste()
+        enabled: menu.field.canPaste || menu.hasPicture
+        onTriggered: {
+            if (!menu.pasteboard || !menu.pasteboard.paste(false)) {
+                menu.field.paste()
+            }
+        }
     }
     MenuEntry {
         theme: menu.theme

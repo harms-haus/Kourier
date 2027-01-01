@@ -63,7 +63,7 @@ You sign in to Google in a separate window, then tap an emoji on your phone to p
 
 A message with a link shows a preview card. Kourier fetches it from the linked site when the message is on screen, so that site sees your IP address. You can turn off "Link previews" in the menu.
 
-Pictures, videos and previews are cached in `~/.cache/kourier/private`, which only your user can read. "Log out" unpairs the phone and deletes the login and the cache.
+Pictures, videos and previews are cached in `~/.cache/kourier/private`, which only your user can read. A picture you paste into a message waits there too. Its file goes away when you take it off the message or change to another conversation. Once sent, it stays while Kourier keeps that conversation in memory, and at the latest until the next start. "Log out" unpairs the phone and deletes the login and the cache.
 
 The GIF search uses [KLIPY](https://klipy.com) with a free key of your own. Sign up at [partner.klipy.com](https://partner.klipy.com/), create a platform under API Keys, and copy its key. In Kourier, press "+" next to the message, then GIF, and enter it there. Kourier keeps the key in your desktop keyring under the name "Kourier KLIPY key", and "Log out" leaves it alone. KLIPY gets what you type in the GIF search and your IP address, and nothing before you search.
 

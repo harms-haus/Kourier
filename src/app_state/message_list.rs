@@ -8,13 +8,14 @@ mod react;
 mod send;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use core::ops::Range;
 use core::pin::Pin;
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::QString;
 use kourier_backend::model::{Message, Person};
-use kourier_backend::{status_run, CancelToken, Cursor, LinkPreview, Place};
+use kourier_backend::{status_run, CancelToken, Cursor, LinkPreview, PastedFile, Place};
 
 use super::utils::{file_url, format_human_message_time, format_section_date};
 use crate::ffi::{self, QHash_i32_QByteArray, QModelIndex, QVariant};
@@ -72,6 +73,8 @@ struct Item {
     thumbnail_url: QString,
     media_state: MediaState,
     link: Link,
+    /// Keeps the file of a pasted picture as long as the message shows it.
+    pasted: Option<Arc<PastedFile>>,
 }
 
 #[derive(Clone)]
@@ -93,6 +96,7 @@ impl From<Message> for Item {
             thumbnail_url: QString::default(),
             media_state: if is_video { MediaState::Offered } else { MediaState::Loading },
             link: Link::Unknown,
+            pasted: None,
         }
     }
 }

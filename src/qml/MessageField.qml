@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Templates as T
 import org.kde.kirigami as Kirigami
+import org.kourier
 
 // Text of several lines, which scrolls when it gets too long. Enter submits it, and with Shift it
 // starts a new line.
@@ -9,8 +10,17 @@ Flickable {
 
     required property Theme theme
     readonly property alias field: area
+    // Takes pictures and files, where they are of use
+    property Pasteboard pasteboard: null
 
     signal submitted()
+
+    // `repeated` while a key is held down
+    function paste(repeated) {
+        if (!pasteboard || !pasteboard.paste(repeated)) {
+            area.paste()
+        }
+    }
 
     implicitHeight: area.implicitHeight
     contentHeight: area.implicitHeight
@@ -36,6 +46,12 @@ Flickable {
         selectByMouse: true
         // An emoji from the picker replaces it, and the menu works on it.
         persistentSelection: true
+        Keys.onPressed: event => {
+            if (event.matches(StandardKey.Paste)) {
+                event.accepted = true
+                view.paste(event.isAutoRepeat)
+            }
+        }
         Keys.onReturnPressed: event => enter(event)
         Keys.onEnterPressed: event => enter(event)
 
@@ -72,6 +88,7 @@ Flickable {
             theme: view.theme
             field: area
             spelling: speller
+            pasteboard: view.pasteboard
         }
     }
 }

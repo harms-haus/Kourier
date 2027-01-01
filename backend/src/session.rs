@@ -20,6 +20,7 @@ use crate::link::{LinkPreview, Links};
 use crate::login::Login;
 use crate::media::{self, Cache};
 use crate::model::{AvatarId, Conversation, Media, Message, sort_newest_first};
+use crate::pasted::{self, Pasted};
 use crate::picture;
 use crate::signin::{self, SignInStage};
 use crate::slot::Slot;
@@ -70,6 +71,7 @@ pub struct Backend {
     cache: Cache,
     links: Links,
     gifs: Gifs,
+    pasted: Pasted,
     /// Held during a whole logout, so that a new login cannot mix with it.
     account: tokio::sync::Mutex<Option<Account>>,
     /// Held during a whole sign-in or logout, so that quitting can wait for it.
@@ -106,6 +108,7 @@ pub fn backend() -> &'static Backend {
         cache: Cache::default(),
         links: Links::default(),
         gifs: Gifs::default(),
+        pasted: Pasted::default(),
         account: tokio::sync::Mutex::new(None),
         account_work: tokio::sync::Mutex::new(()),
         sign_in_cancel: Mutex::new(CancelToken::new()),
@@ -123,8 +126,17 @@ impl Backend {
         self.runtime.spawn(task);
     }
 
+    /// For work that keeps a processor busy.
+    pub fn spawn_blocking(&self, work: impl FnOnce() + Send + 'static) {
+        self.runtime.spawn_blocking(work);
+    }
+
     pub fn cache(&self) -> &Cache {
         &self.cache
+    }
+
+    pub fn pasted(&self) -> &Pasted {
+        &self.pasted
     }
 
     pub fn gifs(&self) -> &Gifs {
@@ -204,6 +216,7 @@ impl Backend {
         self.links.cancel_all();
         self.clear_cache();
         self.gifs.forget_files();
+        self.pasted.clear();
         self.keyring
             .delete()
             .await
@@ -221,12 +234,13 @@ impl Backend {
         if done.is_err() {
             eprintln!("shutdown: gave up waiting");
         }
+        self.pasted.clear();
     }
 
-    /// Keeps the GIFs that wait to be sent.
+    /// Keeps the files that wait to be sent or are on their way.
     pub fn clear_cache(&self) {
         self.avatars.forget();
-        if let Err(e) = self.cache.clear_except(gif::CHOSEN) {
+        if let Err(e) = self.cache.clear_except(&[gif::CHOSEN, pasted::FOLDER]) {
             eprintln!("cache: could not clear: {e}");
         }
     }

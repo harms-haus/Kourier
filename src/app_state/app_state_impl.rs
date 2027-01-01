@@ -39,6 +39,7 @@ impl ffi::AppState {
         backend().spawn(async move {
             backend().cache().trim();
             backend().gifs().forget_files();
+            backend().pasted().clear();
             let restored = backend().restore().await;
             let _ = ui.queue(move |mut app| {
                 let logged_in = matches!(restored, Ok(true));

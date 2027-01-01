@@ -4,6 +4,7 @@
 //! cookie or message text.
 
 mod avatars;
+pub mod clipboard;
 mod gif;
 mod keyring;
 mod link;
@@ -12,6 +13,7 @@ pub mod media;
 pub mod model;
 mod news;
 mod page;
+mod pasted;
 mod picture;
 mod place;
 pub mod status_run;
@@ -20,9 +22,11 @@ mod signin;
 mod slot;
 
 pub use gmessages_proto::{CancelToken, Cursor};
+pub use clipboard::Paste;
 pub use gif::{Gif, GifError, GifPage, Gifs};
 pub use link::{LinkPreview, first_link};
 pub use news::News;
+pub use pasted::{Pasted, PastedFile};
 pub use place::Place;
 pub use session::{Backend, SendError, UiEvent, backend};
 pub use signin::SignInStage;
