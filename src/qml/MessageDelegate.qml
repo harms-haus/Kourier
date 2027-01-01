@@ -57,7 +57,7 @@ Item {
 
     Accessible.role: Accessible.ListItem
     Accessible.name: {
-        const content = [is_media ? isVideo ? "Video" : "Picture" : "", body].filter(part => part.length > 0).join(", ")
+        const content = [is_media ? isVideo ? "Video" : media_state === "refused" ? "Picture that cannot be shown" : "Picture" : "", body].filter(part => part.length > 0).join(", ")
         const parts = is_info ? [content] : [from_me ? "You" : sender_name, content, time, deliveryShown]
         return parts.filter(part => part.length > 0).join(", ")
     }

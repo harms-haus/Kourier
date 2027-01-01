@@ -147,6 +147,7 @@ Item {
             return [
                 { tag: "text", is: { sender_name: "Ann" }, name: "Ann, Hello, 12:04" },
                 { tag: "mine", is: { from_me: true }, name: "You, Hello, 12:04" },
+                { tag: "refused", is: { is_media: true, media_state: "refused", sender_name: "Ann", time: "12:04" }, name: "Ann, Picture that cannot be shown, Hello, 12:04" },
                 { tag: "failed", is: { from_me: true, status: "failed" }, name: "You, Hello, 12:04, Failed to send" },
                 { tag: "delivered", is: { from_me: true, shows_status: true }, name: "You, Hello, 12:04, Delivered" },
                 { tag: "picture", is: { sender_name: "Ann", is_media: true, body: "" }, name: "Ann, Picture, 12:04" },
@@ -182,6 +183,28 @@ Item {
             compare(Math.round(drawn.width / drawn.height * 100), 200)
             if (!data.cut) {
                 verify(drawn.width <= item.width + 0.01 && drawn.height <= item.height + 0.01)
+            }
+        }
+
+        function test_a_refused_picture_says_so_data() {
+            return [
+                { tag: "another try", state: "failed", width: 0, retry: true, note: false },
+                { tag: "refused", state: "refused", width: 0, retry: false, note: true },
+                { tag: "refused and small", state: "refused", width: 60, retry: false, note: false },
+            ]
+        }
+        // Another try can only fail again, so there is no button for it.
+        function test_a_refused_picture_says_so(data) {
+            const item = createTemporaryObject(photo, root, { url: "", mediaState: data.state, pixelWidth: data.width, pixelHeight: data.width })
+            verify(waitForRendering(item))
+            const shows = words => texts(item).some(text => text.visible && text.text === words)
+            compare(shows("Load picture"), data.retry)
+            compare(shows("This picture cannot be shown"), data.note)
+            const icon = findChild(item, "refusedIcon")
+            compare(icon !== null, data.state === "refused")
+            if (icon) {
+                const at = icon.mapToItem(item, 0, 0)
+                verify(at.x >= 0 && at.y >= 0 && at.x + icon.width <= item.width && at.y + icon.height <= item.height)
             }
         }
 

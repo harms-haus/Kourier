@@ -64,6 +64,8 @@ enum MediaState {
     Loading,
     Ready,
     Failed,
+    /// Kourier cannot show this picture.
+    Refused,
 }
 
 #[derive(Clone)]
@@ -200,6 +202,7 @@ impl ffi::MessageList {
                 MediaState::Loading => "loading",
                 MediaState::Ready => "ready",
                 MediaState::Failed => "failed",
+                MediaState::Refused => "refused",
             }),
             14 => QVariant::from(&item.thumbnail_url),
             15 => QVariant::from(&m.media.as_ref().map_or(0, |media| media.width)),

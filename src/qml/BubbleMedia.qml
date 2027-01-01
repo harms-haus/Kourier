@@ -13,7 +13,7 @@ Item {
     // A file, once there is one
     property string url
     property string thumbnail
-    // As the model has it: "offered", "loading", "ready" or "failed"
+    // As the model has it: "offered", "loading", "ready", "failed" or "refused"
     property string mediaState
     property int pixelWidth: 0
     property int pixelHeight: 0
@@ -83,7 +83,8 @@ Item {
     Loader {
         anchors.centerIn: parent
         sourceComponent: media.sending || media.mediaState === "loading" ? spinner
-            : media.isVideo ? play : media.mediaState === "failed" ? retry : null
+            : media.isVideo ? play : media.mediaState === "failed" ? retry
+            : media.mediaState === "refused" ? refusal : null
     }
     Loader {
         anchors.bottom: parent.bottom
@@ -147,6 +148,32 @@ Item {
             text: "Load picture"
             focusPolicy: Qt.NoFocus
             onClicked: media.requested()
+        }
+    }
+    Component {
+        id: refusal
+
+        Column {
+            spacing: Kirigami.Units.smallSpacing
+
+            Kirigami.Icon {
+                objectName: "refusedIcon"
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: Kirigami.Units.iconSizes.medium
+                height: width
+                source: "view-hidden"
+                color: media.theme.colors.subtleText
+                isMask: true
+            }
+            Text {
+                text: "This picture cannot be shown"
+                textFormat: Text.PlainText
+                font: media.theme.captionFont
+                color: media.theme.colors.subtleText
+                // A small bubble only has room for the icon.
+                visible: implicitWidth + Kirigami.Units.largeSpacing * 2 <= media.width
+                    && Kirigami.Units.iconSizes.medium + implicitHeight * 2 <= media.height
+            }
         }
     }
     Component {

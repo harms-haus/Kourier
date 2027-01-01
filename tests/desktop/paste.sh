@@ -1,7 +1,7 @@
 #!/bin/bash
 # Pastes with the real Wayland clipboard on the hidden KWin: screenshots, browser pictures, copied files,
 # text, and broken or huge pictures, with files made here. Needs GTK 4 for
-# Python, ImageMagick and FFmpeg.
+# Python, ImageMagick, FFmpeg and heif-enc of libheif.
 #
 #   paste.sh
 set -u
@@ -136,8 +136,12 @@ MODE=many check "20 pastes at once" "can( \| note: Wait until the last picture i
 check "a picture that takes hours" "can \| note: $bad" image/jpeg="$dir/scans.jpg"
 MODE=cancel check "a stopped check" "can" image/jpeg="$dir/busy.jpg"
 cp "$dir/scans.jpg" "$dir/slow.png"
-files "a slow picture is sent without being shown" send "cannot \| preview \| no preview \| no preview \| ready shown \| failed \| failed( \| note: Not sent[^|]*)*" \
+files "a slow picture is sent without being shown" send "cannot \| preview \| no preview \| no preview \| ready shown \| refused \| refused( \| note: Not sent[^|]*)*" \
     "file://$dir/shot.jpg" "file://$dir/scans.jpg" "file://$dir/slow.png"
+# Only the type of the picture inside differs.
+heif-enc "$dir/shot.png" -o "$dir/photo.heic" > /dev/null; sed 's/hvc1/jpeg/' "$dir/photo.heic" > "$dir/jpeg.heic"
+files "a JPEG in a HEIC file is sent without a preview" send "cannot \| preview \| no preview \| ready shown \| ready shown( \| note: Not sent[^|]*)*" \
+    "file://$dir/photo.heic" "file://$dir/jpeg.heic"
 check "names of pasted files" "can( \| file://[^|]*){3}" text/uri-list="$dir/private"
 WARNS="Unable to read image data\|Cannot open" files "names of picked files" pick "cannot" "${private_urls[@]}"
 WARNS="Unable to read image data\|Cannot open" files "names in the chat and the viewer" show "cannot" "${private_urls[@]}" "file://${video// /%20}" "file://${plays// /%20}"

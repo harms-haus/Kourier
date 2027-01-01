@@ -63,6 +63,20 @@ impl From<String> for SendError {
     }
 }
 
+/// Why a file did not come.
+#[derive(Debug, PartialEq)]
+pub enum FetchError {
+    /// Kourier cannot show this picture, so another try is of no use.
+    Refused,
+    Failed(String),
+}
+
+impl From<String> for FetchError {
+    fn from(why: String) -> Self {
+        FetchError::Failed(why)
+    }
+}
+
 struct Account {
     login: Login,
     remember: bool,
@@ -535,9 +549,9 @@ impl Backend {
     // ------------------------------------------------------------ files
 
     /// Downloads a picture or video, up to `limit` bytes, unless it is already here.
-    pub async fn fetch(&self, media: &Media, limit: usize) -> Result<PathBuf, String> {
+    pub async fn fetch(&self, media: &Media, limit: usize) -> Result<PathBuf, FetchError> {
         if media.id.is_empty() {
-            return self.preview(media).ok_or_else(|| "not on the phone yet".to_owned());
+            return self.preview(media).ok_or_else(|| FetchError::Failed("not on the phone yet".to_owned()));
         }
         let known = if media.is_video() {
             &[media::video_extension(&media.mime)][..]
@@ -554,14 +568,14 @@ impl Backend {
         let mut data = Vec::new();
         while let Some(chunk) = download.next_chunk().await.map_err(text)? {
             if data.len() + chunk.len() > limit {
-                return Err(format!("larger than {} MB", limit >> 20));
+                return Err(FetchError::Failed(format!("larger than {} MB", limit >> 20)));
             }
             data.extend(chunk);
         }
         let extension = if media.is_video() {
             media::video_extension(&media.mime)
         } else {
-            picture::extension(&data).ok_or("not a picture Kourier can show")?
+            picture::extension(&data).ok_or(FetchError::Refused)?
         };
         let path = path(extension);
         self.cache.write(&path, &data).map_err(|e| format!("could not save: {e}"))?;

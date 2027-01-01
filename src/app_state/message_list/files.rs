@@ -1,7 +1,7 @@
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
-use kourier_backend::{backend, media, CancelToken};
+use kourier_backend::{backend, media, CancelToken, FetchError};
 
 use super::MediaState;
 use crate::app_state::utils::{file_url, local_path};
@@ -53,14 +53,15 @@ impl ffi::MessageList {
         });
     }
 
-    fn fetched(self: Pin<&mut Self>, id: &str, result: Result<std::path::PathBuf, String>) {
+    fn fetched(self: Pin<&mut Self>, id: &str, result: Result<std::path::PathBuf, FetchError>) {
         self.edit(id, |item| match result {
             Ok(path) => {
                 item.media_url = file_url(&path);
                 item.media_state = MediaState::Ready;
             }
-            Err(e) => {
-                eprintln!("media: {e}");
+            Err(FetchError::Refused) => item.media_state = MediaState::Refused,
+            Err(FetchError::Failed(why)) => {
+                eprintln!("media: {why}");
                 item.media_state = MediaState::Failed;
             }
         });

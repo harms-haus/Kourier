@@ -30,7 +30,7 @@ pub use link::{LinkPreview, first_link};
 pub use news::News;
 pub use pasted::{Pasted, PastedFile};
 pub use place::Place;
-pub use session::{Backend, SendError, UiEvent, backend};
+pub use session::{Backend, FetchError, SendError, UiEvent, backend};
 pub use signin::SignInStage;
 
 /// Keeps core dumps off the disk, because memory holds Google cookies. Child processes

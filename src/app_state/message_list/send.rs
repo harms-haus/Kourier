@@ -122,7 +122,7 @@ impl ffi::MessageList {
                 item.media_url = file_url(&file);
                 item.media_state = MediaState::Ready;
             }
-            None => item.media_state = MediaState::Failed,
+            None => item.media_state = MediaState::Refused,
         });
     }
 
