@@ -4,6 +4,7 @@
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};
 
 fn main() {
+    kourier_backend::disable_core_dumps();
     kourier::hide_file_names_in_log();
     cxx_qt::init_crate!(kourier);
     cxx_qt::init_qml_module!("org.kourier");
@@ -15,5 +16,5 @@ fn main() {
     if let Some(app) = app.as_mut() {
         app.exec();
     }
-    kourier_backend::backend().shutdown();
+    kourier::quit(engine);
 }

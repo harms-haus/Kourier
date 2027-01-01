@@ -14,6 +14,7 @@ use gmessages_proto::{
 use tokio::sync::{mpsc, watch};
 
 use crate::avatars::{Avatars, By, Fault};
+use crate::checks::Checks;
 use crate::gif::{self, Gifs};
 use crate::keyring::Keyring;
 use crate::link::{LinkPreview, Links};
@@ -28,6 +29,8 @@ use crate::slot::Slot;
 const UNPAIR_WAIT: Duration = Duration::from_secs(20);
 /// Long enough to unpair or to withdraw a pairing.
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(25);
+/// For pictures that are being checked. Most stop at once, but a WebP cannot be stopped.
+const CHECKS_WAIT: Duration = Duration::from_secs(2);
 
 /// What the models hear about.
 #[derive(Clone)]
@@ -72,6 +75,7 @@ pub struct Backend {
     links: Links,
     gifs: Gifs,
     pasted: Pasted,
+    checks: Checks,
     /// Held during a whole logout, so that a new login cannot mix with it.
     account: tokio::sync::Mutex<Option<Account>>,
     /// Held during a whole sign-in or logout, so that quitting can wait for it.
@@ -109,6 +113,7 @@ pub fn backend() -> &'static Backend {
         links: Links::default(),
         gifs: Gifs::default(),
         pasted: Pasted::default(),
+        checks: Checks::default(),
         account: tokio::sync::Mutex::new(None),
         account_work: tokio::sync::Mutex::new(()),
         sign_in_cancel: Mutex::new(CancelToken::new()),
@@ -137,6 +142,10 @@ impl Backend {
 
     pub fn pasted(&self) -> &Pasted {
         &self.pasted
+    }
+
+    pub fn checks(&self) -> &Checks {
+        &self.checks
     }
 
     pub fn gifs(&self) -> &Gifs {
@@ -223,9 +232,11 @@ impl Backend {
             .map_err(|e| format!("The saved login is still in the keyring: {e}"))
     }
 
-    /// Finishes account work and saves the login. Blocks, so call it when the window is gone.
-    pub fn shutdown(&self) {
+    /// Finishes account work and saves the login. Blocks, so call it after the event loop. Returns false
+    /// when Qt is still checking a picture on another thread.
+    pub fn shutdown(&self) -> bool {
         self.cancel_sign_in();
+        self.checks.stop();
         let finish = async {
             let _finished = self.account_work.lock().await;
             self.connection.stop().await;
@@ -234,7 +245,9 @@ impl Backend {
         if done.is_err() {
             eprintln!("shutdown: gave up waiting");
         }
-        self.pasted.clear();
+        let checked = self.checks.wait(CHECKS_WAIT);
+        self.pasted.close();
+        checked
     }
 
     /// Keeps the files that wait to be sent or are on their way.
@@ -644,9 +657,12 @@ mod tests {
         }
     }
 
-    /// Quitting during a logout used to leave the phone paired and the login saved.
+    /// Quitting during a logout used to leave the phone paired and the login saved. A picture that is still
+    /// being checked must not change that.
     #[test]
-    fn shutdown_cancels_a_sign_in_and_waits_for_account_work() {
+    fn shutdown_waits_for_account_work_and_not_long_for_pictures() {
+        let stop = std::sync::Arc::default();
+        let check = backend().checks().start(&stop);
         let (started, wait) = std::sync::mpsc::channel();
         backend().spawn(async move {
             let _working = backend().account_work.lock().await;
@@ -657,8 +673,11 @@ mod tests {
         });
         wait.recv().unwrap();
         let start = Instant::now();
-        backend().shutdown();
+        assert!(!backend().shutdown());
         let took = start.elapsed();
-        assert!(took >= Duration::from_millis(100) && took < SHUTDOWN_WAIT, "{took:?}");
+        assert!(took >= CHECKS_WAIT + Duration::from_millis(100) && took < SHUTDOWN_WAIT, "{took:?}");
+        assert!(stop.load(Relaxed));
+        drop(check);
+        assert!(backend().shutdown());
     }
 }

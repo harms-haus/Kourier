@@ -24,7 +24,8 @@ pub struct Cache {
 
 impl Default for Cache {
     fn default() -> Self {
-        let base = dirs::cache_dir().unwrap_or_else(std::env::temp_dir);
+        // A test must not touch the files of the user.
+        let base = dirs::cache_dir().filter(|_| !cfg!(test)).unwrap_or_else(std::env::temp_dir);
         // Qt makes `kourier` itself, readable by others, for its own cache.
         Cache { dir: base.join("kourier/private") }
     }

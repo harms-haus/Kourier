@@ -29,6 +29,8 @@ pub struct Pasted {
     cache: Cache,
     /// Those that wait to be sent
     staged: Mutex<HashMap<PathBuf, PastedFile>>,
+    /// Whether the program is ending. Held during a write, so that no file comes after the last cleaning.
+    closed: Mutex<bool>,
 }
 
 impl Default for Pasted {
@@ -39,7 +41,7 @@ impl Default for Pasted {
 
 impl Pasted {
     fn new(cache: &Cache) -> Self {
-        Pasted { cache: cache.folder(FOLDER), staged: Mutex::default() }
+        Pasted { cache: cache.folder(FOLDER), staged: Mutex::default(), closed: Mutex::default() }
     }
 
     fn staged(&self) -> MutexGuard<'_, HashMap<PathBuf, PastedFile>> {
@@ -66,6 +68,10 @@ impl Pasted {
         if !opens(extension) {
             return Err(BAD);
         }
+        let closed = self.closed.lock().unwrap_or_else(PoisonError::into_inner);
+        if *closed {
+            return Err("Kourier is closing.");
+        }
         let path = self.cache.path(FOLDER, name, extension);
         let file = PastedFile(path.clone());
         self.cache.write(&path, data).map_err(|_| "The picture could not be saved.")?;
@@ -81,6 +87,12 @@ impl Pasted {
     /// Deletes a file that will not be sent. Leaves every file alone that is not from here.
     pub fn discard(&self, path: &Path) {
         self.staged().remove(path);
+    }
+
+    /// Deletes all of them and takes no more.
+    pub(crate) fn close(&self) {
+        *self.closed.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        self.clear();
     }
 
     /// Deletes all of them, also those left by a crash.
@@ -143,6 +155,19 @@ mod tests {
         assert!(!path.exists());
         drop(file);
         cache.clear().unwrap();
+    }
+
+    /// A check can end after the program has stopped waiting for it.
+    #[test]
+    fn nothing_is_left_behind_after_closing() {
+        let (pasted, cache) = setup("close");
+        pasted.add("a", &picture::png(9, 9), |_| true).unwrap();
+        let late = pasted.add("b", &picture::png(9, 9), |_| {
+            pasted.close();
+            true
+        });
+        assert!(late.is_err());
+        assert!(!cache.folder(FOLDER).path(FOLDER, "a", "png").parent().unwrap().exists());
     }
 
     #[test]

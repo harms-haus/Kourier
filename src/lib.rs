@@ -1,4 +1,5 @@
 mod app_state;
+mod quit;
 
 use cxx_qt_lib_extras as _;
 
@@ -9,6 +10,7 @@ pub use app_state::MessageListRust;
 pub use app_state::PasteboardRust;
 
 pub use ffi::hide_file_names_in_log;
+pub use quit::quit;
 
 #[cxx_qt::bridge]
 mod ffi {

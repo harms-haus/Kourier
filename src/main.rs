@@ -26,5 +26,5 @@ fn main() {
     if let Some(app) = app.as_mut() {
         app.exec();
     }
-    kourier_backend::backend().shutdown();
+    kourier::quit(engine);
 }

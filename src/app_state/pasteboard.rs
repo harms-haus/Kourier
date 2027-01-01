@@ -11,8 +11,6 @@ use crate::ffi;
 
 /// Most files to take from one paste. More is likely a mistake, and each would be a message.
 const MOST_FILES: usize = 10;
-/// Most pictures to check at the same time. Each can need some hundred megabytes.
-const MOST_CHECKS: usize = 2;
 
 /// Takes pictures and files from the clipboard. Reads it only when the user pastes.
 #[derive(Default)]
@@ -21,8 +19,6 @@ pub struct PasteboardRust {
     working: usize,
     /// Ends the work for the open conversation.
     stop: Arc<AtomicBool>,
-    /// Each check holds one, also while it is being stopped.
-    checks: Arc<()>,
 }
 
 fn strings(list: &QStringList) -> Vec<String> {
@@ -64,21 +60,21 @@ impl ffi::Pasteboard {
 
     /// Checks and saves the picture on another thread.
     fn add_picture(mut self: Pin<&mut Self>, format: &str) {
-        if Arc::strong_count(&self.checks) > MOST_CHECKS {
+        let Some(check) = backend().checks().start(&self.stop) else {
             return self.failed(&QString::from("Wait until the last picture is ready."));
-        }
+        };
         let data = ffi::clipboard_data(&QString::from(format));
         self.as_mut().rust_mut().working += 1;
         self.as_mut().set_busy(true);
-        let (ui, stop, check) = (self.qt_thread(), self.stop.clone(), self.checks.clone());
+        let (ui, stop) = (self.qt_thread(), self.stop.clone());
         backend().spawn_blocking(move || {
             let name = uuid::Uuid::new_v4().to_string();
             let opens = |kind: &str| {
-                // The app may be closing by now, and Qt with it.
                 // SAFETY: `stop` lives longer than the call and is atomic.
                 !stop.load(Relaxed) && unsafe { ffi::picture_opens(&data, &QString::from(kind), stop.as_ptr()) }
             };
             let result = backend().pasted().add(&name, data.as_slice(), opens);
+            // At the end of the program, the decoders may be gone after this. `queue` looks for the window itself.
             drop((data, check));
             let path = result.as_ref().ok().cloned();
             let sent = ui.queue(move |mut board| {

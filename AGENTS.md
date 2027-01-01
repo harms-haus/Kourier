@@ -18,6 +18,7 @@ Layout
 - QML tests: `XDG_CONFIG_HOME=$(mktemp -d) /usr/lib/qt6/bin/qmltestrunner -platform offscreen -import tests/qml/stubs -input tests/qml`. `/usr/bin/qmltestrunner` is Qt 5 on Arch. Without the folder, the tests use your real `~/.config/kourierrc`.
 - `tests/desktop/run.sh "1.25" command...` runs a command on a hidden KWin with real OpenGL at that scale. Use it for everything the offscreen tests cannot see, and for speed. Its session bus starts no services. A bus that does lets `xdg-desktop-portal-kde` and `ksecretd` crash there, and the user gets a crash notice for each.
 - `tests/desktop/paste.sh` pastes with the real Wayland clipboard there, through `examples/pasteboard.rs`. Run it after a change to `src/clipboard.cpp`, `pasteboard.rs`, `backend/src/clipboard.rs` or `backend/src/pasted.rs`.
+- `tests/desktop/quit.sh` quits many times while a pasted picture is being checked. Run it after a change to `src/quit.rs`, `backend/src/checks.rs` or `shutdown`. Work on other threads that uses Qt must hold a `Check`, or it can crash at exit.
 - `tests/desktop/check-scale.sh` checks pictures with round corners at scales from 1 to 2 and on a window that changes screens. Run it after a change to `SafeImage.qml` and after a new Qt version.
 
 Look

@@ -7,6 +7,7 @@ import org.kourier
 //     many     pastes 20 times at once
 //     cancel   stops the check at once
 //     pick     adds the files named after it, as the file dialog would
+//     quit     quits as many milliseconds after the paste as the next argument says
 //     send     adds them, and sends them without a connection
 //     show     shows the files named after it, as the chat and the viewer would
 Window {
@@ -116,6 +117,11 @@ Window {
                 }
             }
             win.pasteTook = Date.now() - start
+            if (win.mode === "quit") {
+                console.log("QUITS")
+                early.start()
+                return
+            }
             if (win.mode === "cancel") {
                 board.cancel()
             }
@@ -149,6 +155,11 @@ Window {
             }
             win.sending = false
         }
+    }
+    Timer {
+        id: early
+        interval: Number(win.files[0])
+        onTriggered: Qt.quit()
     }
     Timer {
         id: done
