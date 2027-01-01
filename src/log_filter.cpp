@@ -14,8 +14,9 @@ QtMessageHandler before = nullptr;
 /// Where the first file of a person is named. The QML files of Qt and KDE warn with their own address.
 qsizetype firstFile(const QString &message)
 {
-    static const QString home = QDir::homePath() + QLatin1Char('/');
-    static const QString qml = QUrl::fromLocalFile(QLibraryInfo::path(QLibraryInfo::QmlImportsPath) + QLatin1Char('/')).toString();
+    // Never destroyed, because Qt can still print at the very end of the program.
+    static const QString &home = *new QString(QDir::homePath() + QLatin1Char('/'));
+    static const QString &qml = *new QString(QUrl::fromLocalFile(QLibraryInfo::path(QLibraryInfo::QmlImportsPath) + QLatin1Char('/')).toString());
     qsizetype address = message.indexOf(QLatin1String("file:/"), 0, Qt::CaseInsensitive);
     while (address >= 0 && QStringView(message).sliced(address).startsWith(qml)) {
         address = message.indexOf(QLatin1String("file:/"), address + qml.size(), Qt::CaseInsensitive);
